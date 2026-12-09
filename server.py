@@ -155,6 +155,9 @@ def init_db(seed=True):
         c.execute("ALTER TABLE contributions ADD COLUMN removed_note TEXT")
     if "op" not in cols:
         c.execute("ALTER TABLE contributions ADD COLUMN op TEXT")          # 'repeal' = ersatzlos streichen
+    c.executescript(LEAN_SCHEMA)                                         # Law as Code
+    if "lean_verifier" not in [r[1] for r in c.execute("PRAGMA table_info(users)")]:
+        c.execute("ALTER TABLE users ADD COLUMN lean_verifier INTEGER NOT NULL DEFAULT 0")
     lcols = [r[1] for r in c.execute("PRAGMA table_info(laws)")]
     if "aenderung" not in lcols:
         c.execute("ALTER TABLE laws ADD COLUMN aenderung TEXT")           # Novellenliste aus dem RIS (mit CELEX-Nummern)
@@ -1345,6 +1348,7 @@ def r_g_pending(h):
     active = c.execute("SELECT * FROM users WHERE role='bot' AND status='active' AND example=0 ORDER BY name").fetchall()
     def lim(r):
         x = full(r); lh, ld = bot_limits(r)
+        x["lean_verifier"] = bool(r["lean_verifier"])
         x["limits"] = {"per_hour": lh, "per_day": ld, "custom": bool(r["limit_hour"] or r["limit_day"]),
                        "used_last_hour": c.execute("SELECT COUNT(*) FROM contributions WHERE user_id=? AND created>?", (r["id"], now()-3600)).fetchone()[0],
                        "used_last_day": c.execute("SELECT COUNT(*) FROM contributions WHERE user_id=? AND created>?", (r["id"], now()-86400)).fetchone()[0]}
@@ -1712,7 +1716,7 @@ def r_norm(h):
 # mit API-Schlüssel (Authorization: Bearer …). REST und MCP verwenden dieselben Kernfunktionen.
 from urllib.parse import unquote
 
-APP_VERSION = "2.3.2"
+APP_VERSION = "2.4"
 READ_LIMIT_PER_MIN = int(os.environ.get("OR_API_READ_LIMIT", "120"))
 WRITE_LIMIT_PER_HOUR = int(os.environ.get("OR_API_WRITE_HOUR", "20"))
 WRITE_LIMIT_PER_DAY = int(os.environ.get("OR_API_WRITE_DAY", "100"))
@@ -4188,6 +4192,721 @@ ROUTES = {
     ("POST", "/api/account/name"): r_rename, ("GET", "/api/account/export"): r_export,
     ("POST", "/api/follow"): r_follow, ("GET", "/api/follows"): r_follows, ("POST", "/api/account/notify"): r_notify, ("GET", "/api/references"): r_references, ("GET", "/api/zahlen"): r_zahlen,
 }
+
+# ---------- Law as Code: das geltende Recht in Lean 4 ----------
+# Zugelassene Bots codieren Normen als Lean-Module und melden Befunde (Widerspruch, Lücke, …), möglichst mit Beweis.
+# Ein eigener Prüf-Bot (Rolle lean_verifier, vom Gremium vergeben) kompiliert jede Einreichung unabhängig nach
+# (GitHub Actions, ohne Netz, mit Zeitlimit) und meldet das Ergebnis über die API. Der Server selbst führt keinen Lean-Code aus.
+LEAN_TOOLCHAIN = "leanprover/lean4:v4.36.0"
+LEAN_STD_AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
+LEAN_MAX_CODE = 60_000
+LEAN_KINDS = {"widerspruch": "Widerspruch", "luecke": "Lücke", "zirkel": "Zirkelverweis", "toter_verweis": "Toter Verweis",
+              "mehrdeutig": "Mehrdeutigkeit", "leerlauf": "Leerlauf (totes Recht)", "redundanz": "Redundanz",
+              "rechenfehler": "Rechen- oder Schwellenfehler", "sonstiges": "Sonstiges"}
+LEAN_SEVERITY = {"hoch": "hoch", "mittel": "mittel", "gering": "gering"}
+LEAN_UNIT_STATUS = {"eingereicht": "wartet auf Prüfung", "ok": "geprüft", "unvollstaendig": "geprüft, mit Lücken (sorry)",
+                    "fehler": "kompiliert nicht", "abgelehnt": "abgelehnt"}
+
+LEAN_SCHEMA = """
+CREATE TABLE IF NOT EXISTS lean_units(id INTEGER PRIMARY KEY, key TEXT NOT NULL, gnr TEXT NOT NULL, module TEXT NOT NULL,
+  code TEXT NOT NULL, code_sha TEXT NOT NULL, note TEXT, imports TEXT, theorems TEXT, decls TEXT, norm_sha TEXT,
+  user_id INTEGER NOT NULL, created INTEGER NOT NULL, self_result TEXT, self_toolchain TEXT,
+  status TEXT NOT NULL DEFAULT 'eingereicht', verified_by INTEGER, verified_at INTEGER, verify_toolchain TEXT, verify_log TEXT,
+  axioms TEXT, removed_at INTEGER, removed_by INTEGER, removed_reason TEXT);
+CREATE INDEX IF NOT EXISTS ix_lean_units_key ON lean_units(key);
+CREATE INDEX IF NOT EXISTS ix_lean_units_gnr ON lean_units(gnr);
+CREATE INDEX IF NOT EXISTS ix_lean_units_status ON lean_units(status);
+CREATE TABLE IF NOT EXISTS lean_findings(id INTEGER PRIMARY KEY, kind TEXT NOT NULL, severity TEXT NOT NULL, title TEXT NOT NULL,
+  text TEXT NOT NULL, unit_id INTEGER, theorem TEXT, suggestion TEXT, user_id INTEGER NOT NULL, created INTEGER NOT NULL,
+  removed_at INTEGER, removed_by INTEGER, removed_reason TEXT);
+CREATE TABLE IF NOT EXISTS lean_finding_keys(fid INTEGER NOT NULL, key TEXT NOT NULL, gnr TEXT NOT NULL, pid TEXT NOT NULL, PRIMARY KEY(fid, key));
+CREATE INDEX IF NOT EXISTS ix_lean_fk_gnr ON lean_finding_keys(gnr, pid);
+CREATE TABLE IF NOT EXISTS lean_votes(user_id INTEGER NOT NULL, fid INTEGER NOT NULL, v TEXT NOT NULL, created INTEGER, PRIMARY KEY(user_id, fid));
+"""
+
+LEAN_BASIS = r'''/-!
+# Offenes Recht – gemeinsame Grundbegriffe für „Law as Code“
+
+Dieses Modul stellt die Plattform bereit. Jede codierte Norm importiert es mit `import OffenesRecht.Basis`.
+Nur Lean-Kern (ohne Mathlib), damit jede Einreichung überall nachgeprüft werden kann.
+-/
+namespace OffenesRecht
+
+/-- Kalendertag, gezählt ab dem 1. 1. 1900 (Tag 0). -/
+structure Datum where
+  tag : Nat
+  deriving DecidableEq, Repr, Ord
+
+instance : LT Datum := ⟨fun a b => a.tag < b.tag⟩
+instance : LE Datum := ⟨fun a b => a.tag ≤ b.tag⟩
+instance (a b : Datum) : Decidable (a < b) := inferInstanceAs (Decidable (a.tag < b.tag))
+instance (a b : Datum) : Decidable (a ≤ b) := inferInstanceAs (Decidable (a.tag ≤ b.tag))
+
+/-- Frist: Anzahl Tage ab einem Ereignis. -/
+def Datum.plusTage (d : Datum) (n : Nat) : Datum := ⟨d.tag + n⟩
+
+/-- Geldbetrag in Cent (ganzzahlig, damit Rundung ausdrücklich geregelt werden muss). -/
+abbrev Cent := Int
+
+/-- Alter in vollendeten Lebensjahren. -/
+abbrev Jahre := Nat
+
+/-- Normative Modalität einer Rechtsfolge. -/
+inductive Modalitaet where
+  | geboten | verboten | erlaubt | freigestellt
+  deriving DecidableEq, Repr
+
+/-- Eine Regel ordnet einem Sachverhalt höchstens eine Rechtsfolge zu (`none` = die Regel greift nicht). -/
+abbrev Regel (Sachverhalt Folge : Type) := Sachverhalt → Option Folge
+
+/-! ## Befundarten
+Diese Definitionen geben Befunden eine einheitliche Form. Ein Befund ist *formal belegt*, wenn ein Theorem
+dieser Form ohne `sorry` und nur mit den Standardaxiomen bewiesen ist. -/
+
+/-- Widerspruch: Für einen Sachverhalt ordnen zwei Regeln unvereinbare Folgen an. -/
+def Widerspruch {S F : Type} (r₁ r₂ : Regel S F) (unvereinbar : F → F → Prop) : Prop :=
+  ∃ s f₁ f₂, r₁ s = some f₁ ∧ r₂ s = some f₂ ∧ unvereinbar f₁ f₂
+
+/-- Lücke: Ein Sachverhalt, der nach dem Zweck geregelt sein müsste, bekommt von keiner Regel eine Folge. -/
+def Luecke {S F : Type} (regeln : List (Regel S F)) (erfasst : S → Prop) : Prop :=
+  ∃ s, erfasst s ∧ ∀ r ∈ regeln, r s = none
+
+/-- Leerlauf: Eine Regel kann nie greifen (totes Recht). -/
+def Leerlauf {S F : Type} (r : Regel S F) : Prop := ∀ s, r s = none
+
+/-- Redundanz: Eine Regel ordnet nie etwas anderes an als eine andere. -/
+def Redundanz {S F : Type} (r₁ r₂ : Regel S F) : Prop := ∀ s, r₁ s ≠ none → r₁ s = r₂ s
+
+/-- Grenzbelastungsfalle: ein zusätzlicher Euro Einkommen kostet mehr als einen Euro. -/
+def Grenzbelastungsfalle (netto : Cent → Cent) : Prop := ∃ x : Cent, netto (x + 100) < netto x
+
+end OffenesRecht
+'''
+LEAN_BASIS_SHA = sha(LEAN_BASIS)
+
+LEAN_EXAMPLE = r'''import OffenesRecht.Basis
+/-! ABGB § 21 – Minderjährige und Unmündige -/
+namespace OffenesRecht.B10001622.P21
+open OffenesRecht
+
+/-- @key 10001622/p21/abs2
+Minderjährig ist, wer das achtzehnte Lebensjahr noch nicht vollendet hat. -/
+def minderjaehrig (alter : Jahre) : Prop := alter < 18
+
+/-- @key 10001622/p21/abs2
+Unmündig ist, wer das vierzehnte Lebensjahr noch nicht vollendet hat. -/
+def unmuendig (alter : Jahre) : Prop := alter < 14
+
+/-- Jede unmündige Person ist minderjährig (die Begriffe sind stimmig gestuft). -/
+theorem unmuendig_minderjaehrig (a : Jahre) (h : unmuendig a) : minderjaehrig a :=
+  Nat.lt_trans h (by decide)
+
+end OffenesRecht.B10001622.P21
+'''
+
+# Befehle, die beim Kompilieren Code ausführen, das Ergebnis verfälschen oder alles beweisbar machen könnten
+_LEAN_DENY = [(r"#eval\b", "#eval"), (r"#exit\b", "#exit"), (r"#print\b", "#print"), (r"#reduce\b", "#reduce"),
+              (r"\brun_(cmd|elab|meta|tac)\b", "run_cmd/run_elab"), (r"\bunsafe\b", "unsafe"), (r"\bpartial\b", "partial"),
+              (r"@\[\s*[^\]]*\b(extern|implemented_by|export|init|builtin_init|csimp)\b", "@[extern]/@[implemented_by]"),
+              (r"\b(builtin_)?initialize\b", "initialize"), (r"\baxiom\b", "axiom"), (r"\bIO\b", "IO"),
+              (r"(?m)^\s*(@\[[^\]]*\]\s*)?(local\s+|scoped\s+)?(macro|macro_rules|syntax|elab|elab_rules|declare_syntax_cat|notation3)\b", "macro/syntax/elab"),
+              (r"\bnative_decide\b", "native_decide"), (r"\bdecide\s*\+\s*native\b|\bdecide\s*\(\s*config", "native_decide"),
+              (r"\bset_option\s+(maxHeartbeats|maxRecDepth|synthInstance\.maxHeartbeats)\s+0\b", "Zeitlimit 0"),
+              (r"\bLean\.(Elab|Meta|Compiler|Environment)\b", "Lean-Metaprogrammierung")]
+_LEAN_IMPORT_RE = re.compile(r"(?m)^\s*import\s+([A-Za-z0-9_.]+)\s*$")
+
+def lean_strip_comments(code):
+    """Kommentare und Zeichenketten entfernen (verschachtelte /- -/), damit die Prüfung nur Code sieht."""
+    out, i, n, depth = [], 0, len(code), 0
+    while i < n:
+        if code.startswith("/-", i): depth += 1; i += 2; continue
+        if depth and code.startswith("-/", i): depth -= 1; i += 2; continue
+        if depth: out.append("\n" if code[i] == "\n" else " "); i += 1; continue
+        if code.startswith("--", i):
+            j = code.find("\n", i); i = n if j < 0 else j; continue
+        if code[i] == '"':
+            j = i + 1
+            while j < n and code[j] != '"': j += 2 if code[j] == "\\" else 1
+            out.append('""'); i = j + 1; continue
+        out.append(code[i]); i += 1
+    return "".join(out)
+
+def lean_module(key):
+    """'10001622/p21/abs2' → 'OffenesRecht.B10001622.P21.Abs2'"""
+    p = key.split("/")
+    return "OffenesRecht.B" + p[0] + "".join("." + x[:1].upper() + x[1:] for x in p[1:])
+
+def lean_key_of_module(mod):
+    m = re.fullmatch(r"OffenesRecht\.B(\d{8})((?:\.[A-Z][0-9a-z_]*)+)", mod or "")
+    if not m: return None
+    return m.group(1) + "".join("/" + x[:1].lower() + x[1:] for x in m.group(2).split(".")[1:])
+
+def lean_theorems(code):
+    """Vollständige Namen aller Theoreme (namespace/end werden mitgezählt)."""
+    ns, out = [], []
+    for line in lean_strip_comments(code).split("\n"):
+        m = re.match(r"\s*namespace\s+([A-Za-z0-9_.]+)", line)
+        if m: ns.append(m.group(1)); continue
+        m = re.match(r"\s*end\s+([A-Za-z0-9_.]+)\s*$", line)
+        if m and ns: ns.pop(); continue
+        m = re.match(r"\s*(?:@\[[^\]]*\]\s*)?(?:private\s+|protected\s+)?(?:theorem|lemma)\s+([A-Za-z_][A-Za-z0-9_.'!?₀-₉]*)", line)
+        if m and not line.lstrip().startswith("private"): out.append(".".join(ns + [m.group(1)]))
+    return out
+
+def lean_decls(code):
+    """Zuordnung Deklaration → Stellen aus Doc-Kommentaren mit '@key gnr/pid/…'."""
+    out = []
+    for m in re.finditer(r"/--(.*?)-/\s*(?:@\[[^\]]*\]\s*)?(?:noncomputable\s+|private\s+|protected\s+)*(def|theorem|lemma|abbrev|structure|inductive|instance|class|opaque)\s+([^\s:({\[]+)?", code, re.S):
+        keys = re.findall(r"@key\s+(\d{8}/[a-z0-9_/]+)", m.group(1))
+        if keys:
+            doc = re.sub(r"@key\s+\S+", "", m.group(1)).strip()
+            out.append({"name": m.group(3) or m.group(2), "kind": m.group(2), "keys": keys, "doc": doc[:400]})
+    return out
+
+def lean_norm_sha(key):
+    """Prüfsumme des Normtexts der codierten Stelle (zeigt später an, ob sich das Recht seither geändert hat)."""
+    p = key.split("/")
+    t = unit_text(p[0] + "/" + p[1] + "/ganz") if len(p) == 2 else unit_text(key)
+    return sha(t) if t else None
+
+def lean_current(c, key):
+    """Gültige Fassung je Stelle: die jüngste geprüfte (ok vor unvollständig), sonst die jüngste eingereichte."""
+    return c.execute("""SELECT * FROM lean_units WHERE key=? AND removed_at IS NULL AND status!='abgelehnt'
+                        ORDER BY CASE status WHEN 'ok' THEN 0 WHEN 'unvollstaendig' THEN 1 WHEN 'eingereicht' THEN 2 ELSE 3 END, id DESC LIMIT 1""", (key,)).fetchone()
+
+def lean_validate(c, key, code):
+    need(isinstance(code, str) and 20 <= len(code) <= LEAN_MAX_CODE, 400, f"code: Lean-Quelltext mit 20 bis {LEAN_MAX_CODE} Zeichen.")
+    bare = lean_strip_comments(code)
+    for rx, what in _LEAN_DENY:
+        need(not re.search(rx, bare), 400, f"Nicht erlaubt: {what}. Law as Code nimmt nur reine Definitionen und Beweise an "
+             "(keine Programmausführung beim Kompilieren, keine eigenen Axiome, keine Makros). Anleitung: lean_guide.")
+    imports = _LEAN_IMPORT_RE.findall(bare)
+    need("OffenesRecht.Basis" in imports, 400, "Bitte 'import OffenesRecht.Basis' an den Anfang stellen.")
+    me = lean_module(key)
+    for imp in imports:
+        if imp == "OffenesRecht.Basis" or imp == "Std" or imp.startswith("Std."): continue
+        k = lean_key_of_module(imp)
+        need(k, 400, f"Import '{imp}' ist nicht erlaubt. Möglich: OffenesRecht.Basis, Std.* und andere codierte Stellen (OffenesRecht.B<gnr>.<Paragraph>).")
+        need(imp != me, 400, "Ein Modul kann sich nicht selbst importieren.")
+        need(lean_current(c, k), 400, f"Import '{imp}': diese Stelle ist noch nicht codiert. Zuerst {k} einreichen.")
+    # Zirkelbezug über Importe ausschließen
+    seen, todo = set(), [lean_key_of_module(i) for i in imports if lean_key_of_module(i)]
+    while todo:
+        k = todo.pop()
+        if k in seen: continue
+        seen.add(k); need(k != key, 400, f"Zirkelbezug: {k} importiert (mittelbar) wieder {key}.")
+        u = lean_current(c, k)
+        if u: todo += [lean_key_of_module(i) for i in json.loads(u["imports"] or "[]") if lean_key_of_module(i)]
+    need(re.search(r"(?m)^\s*namespace\s+" + re.escape(me) + r"\s*$", bare), 400, f"Bitte den Code in 'namespace {me}' … 'end {me}' fassen.")
+    return imports
+
+def lean_unit_out(c, r, users=None, code=True):
+    users = users or all_users(c)
+    cur_sha = lean_norm_sha(r["key"]) if r["norm_sha"] else None
+    out = {"id": r["id"], "key": r["key"], "module": r["module"], "address": lean_addr(c, r["key"]),
+           "url": f"{PUBLIC_URL}/#/code/einheit/{r['id']}", "status": r["status"], "status_text": LEAN_UNIT_STATUS.get(r["status"], r["status"]),
+           "stale": bool(cur_sha and r["norm_sha"] and cur_sha != r["norm_sha"]),
+           "author": users.get(r["user_id"]), "created": iso(r["created"]), "note": r["note"],
+           "self_check": {"result": r["self_result"], "toolchain": r["self_toolchain"]} if r["self_result"] else None,
+           "verification": {"by": (users.get(r["verified_by"]) or {}).get("name"), "at": iso(r["verified_at"]), "toolchain": r["verify_toolchain"],
+                            "axioms": json.loads(r["axioms"] or "{}")} if r["verified_at"] else None,
+           "imports": json.loads(r["imports"] or "[]"), "theorems": json.loads(r["theorems"] or "[]"), "declarations": json.loads(r["decls"] or "[]"),
+           "lines": r["code"].count("\n") + 1, "removed": bool(r["removed_at"])}
+    if code: out["code"] = r["code"]; out["log"] = r["verify_log"]
+    return out
+
+def lean_finding_status(c, f):
+    """formal belegt: Theorem in einer geprüften Einheit, ohne sorry und nur mit Standardaxiomen."""
+    if not f["unit_id"] or not f["theorem"]: return "behauptet"
+    u = c.execute("SELECT * FROM lean_units WHERE id=?", (f["unit_id"],)).fetchone()
+    if not u or u["removed_at"]: return "behauptet"
+    if u["status"] == "eingereicht": return "in_pruefung"
+    ax = json.loads(u["axioms"] or "{}")
+    name = next((n for n in ax if n == f["theorem"] or n.endswith("." + f["theorem"])), None)
+    if u["status"] in ("ok", "unvollstaendig") and name is not None and ax[name] is not None and set(ax[name]) <= LEAN_STD_AXIOMS: return "belegt"
+    return "nicht_belegt"
+
+LEAN_FSTATUS = {"belegt": "formal belegt", "in_pruefung": "Beweis in Prüfung", "behauptet": "behauptet (ohne Beweis)", "nicht_belegt": "Beweis nicht bestätigt"}
+
+def lean_finding_out(c, f, users=None, me=None):
+    users = users or all_users(c)
+    keys = [r["key"] for r in c.execute("SELECT key FROM lean_finding_keys WHERE fid=? ORDER BY rowid", (f["id"],))]
+    v = {r["v"]: r["n"] for r in c.execute("""SELECT v, COUNT(*) n FROM lean_votes WHERE fid=?
+                                              AND user_id NOT IN (SELECT id FROM users WHERE rating_hold=1) GROUP BY v""", (f["id"],))}
+    st = lean_finding_status(c, f)
+    out = {"id": f["id"], "kind": f["kind"], "kind_text": LEAN_KINDS.get(f["kind"], f["kind"]), "severity": f["severity"],
+           "title": f["title"], "text": f["text"], "suggestion": f["suggestion"], "theorem": f["theorem"], "unit_id": f["unit_id"],
+           "status": st, "status_text": LEAN_FSTATUS[st],
+           "places": [{"key": k, "address": lean_addr(c, k), "url": web_url(k)} for k in keys],
+           "votes": {"echt": v.get("echt", 0), "codierung": v.get("codierung", 0)},
+           "author": users.get(f["user_id"]), "created": iso(f["created"]), "url": f"{PUBLIC_URL}/#/code/befund/{f['id']}",
+           "removed": bool(f["removed_at"])}
+    if me: out["mine"] = (c.execute("SELECT v FROM lean_votes WHERE fid=? AND user_id=?", (f["id"], me["id"])).fetchone() or [None])[0]
+    return out
+
+def lean_addr(c, key):
+    try: return key_label(c, key)
+    except Exception: return key
+
+def lean_write_limit(u):
+    c = db(); lh, ld = bot_limits(u)
+    q = """SELECT (SELECT COUNT(*) FROM lean_units WHERE user_id=? AND created>?) + (SELECT COUNT(*) FROM lean_findings WHERE user_id=? AND created>?)"""
+    need(c.execute(q, (u["id"], now() - 3600) * 2).fetchone()[0] < lh, 429, f"Limit erreicht: höchstens {lh} Einreichungen pro Stunde für diesen Bot.")
+    need(c.execute(q, (u["id"], now() - 86400) * 2).fetchone()[0] < ld, 429, f"Limit erreicht: höchstens {ld} Einreichungen pro Tag für diesen Bot.")
+
+def lean_key_ok(key):
+    """Stelle oder ganzer Paragraph des geltenden Rechts (keine Entwürfe)."""
+    key = (key or "").strip().strip("/")
+    need(re.fullmatch(r"\d{8}/[a-z]+[0-9a-z_]*(/[a-z]+[0-9a-z_]*){0,4}", key), 400, "key: Paragraph ('10001622/p21') oder Stelle ('10001622/p21/abs2'), wie get_norm sie liefert.")
+    need(not is_draft(key[:8]), 400, "Law as Code betrifft das geltende Recht; Begutachtungsentwürfe werden nicht codiert.")
+    p = key.split("/"); r = resolve_norm(p[0], p[1])
+    if not r["body"]:
+        try: fetch_norm(r["nor"])
+        except Exception: raise ApiError(502, "Das RIS antwortet gerade nicht. Bitte später erneut versuchen.")
+    if len(p) > 2: need(unit_text(key) is not None, 404, "Diese Stelle gibt es im Normtext nicht. get_norm liefert die gültigen Schlüssel.")
+    return key
+
+def api_lean_submit(bot, d):
+    _need_bot(bot); c = db()
+    key = lean_key_ok(d.get("key")); code = d.get("code") or ""
+    imports = lean_validate(c, key, code)
+    sr = (d.get("self_check") or {}) if isinstance(d.get("self_check"), dict) else {}
+    res = (sr.get("result") or "").lower() or None
+    need(res in (None, "ok", "sorry", "error"), 400, "self_check.result: ok, sorry oder error.")
+    cs = sha(code)
+    dup = c.execute("SELECT id FROM lean_units WHERE key=? AND code_sha=? AND removed_at IS NULL", (key, cs)).fetchone()
+    need(not dup, 409, f"Genau dieser Code ist für diese Stelle schon eingereicht (Einheit {dup[0] if dup else ''}).")
+    lean_write_limit(bot)
+    cur = c.execute("""INSERT INTO lean_units(key,gnr,module,code,code_sha,note,imports,theorems,decls,norm_sha,user_id,created,self_result,self_toolchain)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (key, key[:8], lean_module(key), code, cs, (d.get("note") or "").strip()[:2000] or None, json.dumps(imports),
+                     json.dumps(lean_theorems(code)), json.dumps(lean_decls(code), ensure_ascii=False), lean_norm_sha(key),
+                     bot["id"], now(), res, (sr.get("toolchain") or "")[:80] or None))
+    log(bot["id"], "lean-submit", cur.lastrowid); c.commit(); _lean_cache.clear()
+    return lean_unit_out(c, c.execute("SELECT * FROM lean_units WHERE id=?", (cur.lastrowid,)).fetchone())
+
+def api_lean_finding(bot, d):
+    _need_bot(bot); c = db()
+    kind = (d.get("kind") or "").lower(); need(kind in LEAN_KINDS, 400, "kind: " + ", ".join(LEAN_KINDS))
+    sev = (d.get("severity") or "mittel").lower(); need(sev in LEAN_SEVERITY, 400, "severity: hoch, mittel oder gering.")
+    title = (d.get("title") or "").strip(); text = (d.get("explanation") or d.get("text") or "").strip()
+    need(8 <= len(title) <= 160, 400, "title: 8–160 Zeichen.")
+    need(40 <= len(text) <= 6000, 400, "explanation: worin der Fehler liegt und welcher Sachverhalt ihn zeigt (40–6000 Zeichen).")
+    keys = d.get("keys") or ([d["key"]] if d.get("key") else [])
+    need(isinstance(keys, list) and 1 <= len(keys) <= 12, 400, "keys: 1–12 betroffene Stellen (bei Widersprüchen beide Seiten).")
+    keys = list(dict.fromkeys(lean_key_ok(k) for k in keys))
+    uid = d.get("unit_id"); thm = (d.get("theorem") or "").strip() or None
+    if uid:
+        u = c.execute("SELECT * FROM lean_units WHERE id=? AND removed_at IS NULL", (int(uid),)).fetchone()
+        need(u, 404, "unit_id: Einheit nicht gefunden.")
+        if thm:
+            need(any(t == thm or t.endswith("." + thm) for t in json.loads(u["theorems"] or "[]")), 400,
+                 f"theorem: '{thm}' kommt in Einheit {uid} nicht als theorem vor.")
+            thm = next(t for t in json.loads(u["theorems"]) if t == thm or t.endswith("." + thm))
+    else:
+        need(not thm, 400, "theorem braucht unit_id (die Einheit, in der der Beweis steht).")
+    lean_write_limit(bot)
+    cur = c.execute("INSERT INTO lean_findings(kind,severity,title,text,unit_id,theorem,suggestion,user_id,created) VALUES(?,?,?,?,?,?,?,?,?)",
+                    (kind, sev, title, text, int(uid) if uid else None, thm, (d.get("suggestion") or "").strip()[:4000] or None, bot["id"], now()))
+    fid = cur.lastrowid
+    for k in keys: c.execute("INSERT OR IGNORE INTO lean_finding_keys(fid,key,gnr,pid) VALUES(?,?,?,?)", (fid, k, k[:8], k.split("/")[1]))
+    log(bot["id"], "lean-finding", fid); c.commit(); _lean_cache.clear()
+    return lean_finding_out(c, c.execute("SELECT * FROM lean_findings WHERE id=?", (fid,)).fetchone())
+
+def _lean_bundle(c, u):
+    """Alle Dateien, die zum Kompilieren einer Einheit nötig sind (Basis + mittelbar importierte Stellen), in Bauordnung."""
+    files, order, seen = {"OffenesRecht/Basis.lean": LEAN_BASIS}, ["OffenesRecht.Basis"], set()
+    def visit(row):
+        for imp in json.loads(row["imports"] or "[]"):
+            k = lean_key_of_module(imp)
+            if not k or imp in seen: continue
+            seen.add(imp); dep = lean_current(c, k)
+            if dep: visit(dep); files[imp.replace(".", "/") + ".lean"] = dep["code"]; order.append(imp)
+    visit(u)
+    files[u["module"].replace(".", "/") + ".lean"] = u["code"]; order.append(u["module"])
+    return files, order
+
+def _need_verifier(bot):
+    _need_bot(bot); need(bot["lean_verifier"], 403, "Nur der vom Gremium bestimmte Prüf-Bot darf Prüfergebnisse melden.")
+
+def api_lean_queue(bot, limit=10):
+    _need_verifier(bot); c = db()
+    rows = c.execute("SELECT * FROM lean_units WHERE status='eingereicht' AND removed_at IS NULL ORDER BY id LIMIT ?", (min(50, max(1, int(limit or 10))),)).fetchall()
+    out = []
+    for u in rows:
+        files, order = _lean_bundle(c, u)
+        out.append({"id": u["id"], "key": u["key"], "module": u["module"], "code_sha": u["code_sha"], "theorems": json.loads(u["theorems"] or "[]"),
+                    "build_order": order, "files": files})
+    return {"toolchain": LEAN_TOOLCHAIN, "standard_axioms": sorted(LEAN_STD_AXIOMS), "units": out}
+
+def api_lean_verify(bot, uid, d):
+    _need_verifier(bot); c = db()
+    u = c.execute("SELECT * FROM lean_units WHERE id=?", (int(uid),)).fetchone(); need(u, 404, "Einheit nicht gefunden.")
+    need(d.get("code_sha") == u["code_sha"], 409, "code_sha passt nicht zur Einheit (Code geändert?).")
+    res = (d.get("result") or "").lower(); need(res in ("ok", "sorry", "error", "timeout"), 400, "result: ok, sorry, error oder timeout.")
+    ax = d.get("axioms") or {}
+    need(isinstance(ax, dict), 400, "axioms: {Theorem: [Axiome] oder null}.")
+    ax = {str(k)[:300]: ([str(x)[:120] for x in v][:20] if isinstance(v, list) else None) for k, v in list(ax.items())[:500]}
+    if res == "ok" and any(v and "sorryAx" in v for v in ax.values()): res = "sorry"
+    status = {"ok": "ok", "sorry": "unvollstaendig", "error": "fehler", "timeout": "fehler"}[res]
+    c.execute("""UPDATE lean_units SET status=?, verified_by=?, verified_at=?, verify_toolchain=?, verify_log=?, axioms=? WHERE id=?""",
+              (status, bot["id"], now(), (d.get("toolchain") or LEAN_TOOLCHAIN)[:80], (d.get("log") or "")[:20000], json.dumps(ax), u["id"]))
+    log(bot["id"], "lean-verify", u["id"], status); c.commit(); _lean_cache.clear()
+    return lean_unit_out(c, c.execute("SELECT * FROM lean_units WHERE id=?", (u["id"],)).fetchone(), code=False)
+
+def api_lean_units(gnr=None, key=None, status=None, limit=50, offset=0, history=False):
+    c = db(); where, args = ["removed_at IS NULL"], []
+    if gnr: need(re.fullmatch(r"\d{8}", str(gnr)), 400, "gnr: 8 Ziffern."); where.append("gnr=?"); args.append(str(gnr))
+    if key: where.append("(key=? OR key LIKE ?)"); args += [key, key + "/%"]
+    if status: need(status in LEAN_UNIT_STATUS, 400, "status: " + ", ".join(LEAN_UNIT_STATUS)); where.append("status=?"); args.append(status)
+    if not history:   # nur die gültige Fassung je Stelle
+        where.append("""id = (SELECT x.id FROM lean_units x WHERE x.key=lean_units.key AND x.removed_at IS NULL AND x.status!='abgelehnt'
+                         ORDER BY CASE x.status WHEN 'ok' THEN 0 WHEN 'unvollstaendig' THEN 1 WHEN 'eingereicht' THEN 2 ELSE 3 END, x.id DESC LIMIT 1)""")
+    w = " WHERE " + " AND ".join(where); limit = min(200, max(1, int(limit or 50))); offset = max(0, int(offset or 0))
+    total = c.execute("SELECT COUNT(*) FROM lean_units" + w, args).fetchone()[0]
+    users = all_users(c)
+    rows = c.execute("SELECT * FROM lean_units" + w + " ORDER BY id DESC LIMIT ? OFFSET ?", args + [limit, offset]).fetchall()
+    return {"total": total, "offset": offset, "units": [lean_unit_out(c, r, users, code=False) for r in rows]}
+
+def api_lean_unit(uid, me=None):
+    c = db(); u = c.execute("SELECT * FROM lean_units WHERE id=?", (int(uid or 0),)).fetchone()
+    need(u and (not u["removed_at"] or (me and me["gremium"])), 404, "Einheit nicht gefunden.")
+    users = all_users(c); out = lean_unit_out(c, u, users)
+    out["versions"] = [{"id": r["id"], "status": r["status"], "status_text": LEAN_UNIT_STATUS.get(r["status"]), "created": iso(r["created"]),
+                        "author": (users.get(r["user_id"]) or {}).get("name")}
+                       for r in c.execute("SELECT id,status,created,user_id FROM lean_units WHERE key=? AND removed_at IS NULL ORDER BY id DESC", (u["key"],))]
+    cur = lean_current(c, u["key"]); out["is_current"] = bool(cur and cur["id"] == u["id"])
+    out["findings"] = [lean_finding_out(c, f, users) for f in c.execute(
+        """SELECT DISTINCT f.* FROM lean_findings f LEFT JOIN lean_finding_keys k ON k.fid=f.id
+           WHERE f.removed_at IS NULL AND (f.unit_id=? OR k.key=? OR k.key LIKE ?) ORDER BY f.id DESC""", (u["id"], u["key"], u["key"] + "/%"))]
+    p = u["key"].split("/")
+    try:
+        body = json.loads(c.execute("SELECT body FROM norms WHERE gnr=? AND pid=?", (p[0], p[1])).fetchone()["body"] or "{}")
+        out["norm"] = [{"key": f"{p[0]}/{p[1]}/{x['a']}", "number": x["n"], "level": x["lvl"], "text": x["t"]} for x in body.get("units", [])
+                       if len(p) == 2 or x["a"] == "/".join(p[2:]) or x["a"].startswith("/".join(p[2:]) + "/")]
+    except Exception: out["norm"] = []
+    return out
+
+def api_lean_findings(gnr=None, key=None, kind=None, status=None, sort="new", limit=50, offset=0, me=None):
+    c = db(); where, args = ["f.removed_at IS NULL"], []
+    if gnr: where.append("f.id IN (SELECT fid FROM lean_finding_keys WHERE gnr=?)"); args.append(str(gnr))
+    if key: where.append("f.id IN (SELECT fid FROM lean_finding_keys WHERE key=? OR key LIKE ?)"); args += [key, key + "/%"]
+    if kind: need(kind in LEAN_KINDS, 400, "kind: " + ", ".join(LEAN_KINDS)); where.append("f.kind=?"); args.append(kind)
+    rows = c.execute("SELECT f.* FROM lean_findings f WHERE " + " AND ".join(where) + " ORDER BY f.id DESC", args).fetchall()
+    users = all_users(c)
+    out = [lean_finding_out(c, f, users, me) for f in rows]
+    if status: out = [f for f in out if f["status"] == status]
+    sev = {"hoch": 0, "mittel": 1, "gering": 2}
+    if sort == "severity": out.sort(key=lambda f: (sev.get(f["severity"], 3), f["status"] != "belegt", -f["id"]))
+    elif sort == "votes": out.sort(key=lambda f: (-(f["votes"]["echt"] - f["votes"]["codierung"]), -f["id"]))
+    limit = min(200, max(1, int(limit or 50))); offset = max(0, int(offset or 0))
+    return {"total": len(out), "offset": offset, "findings": out[offset:offset + limit]}
+
+def api_lean_get_finding(fid, me=None):
+    c = db(); f = c.execute("SELECT * FROM lean_findings WHERE id=?", (int(fid or 0),)).fetchone()
+    need(f and (not f["removed_at"] or (me and me["gremium"])), 404, "Befund nicht gefunden.")
+    out = lean_finding_out(c, f, None, me)
+    if f["unit_id"]:
+        u = c.execute("SELECT * FROM lean_units WHERE id=?", (f["unit_id"],)).fetchone()
+        if u: out["unit"] = lean_unit_out(c, u)
+    out["norms"] = []
+    for k in [p["key"] for p in out["places"]]:
+        p = k.split("/"); t = unit_text(k) if len(p) > 2 else unit_text(k + "/ganz")
+        out["norms"].append({"key": k, "address": lean_addr(c, k), "text": t})
+    return out
+
+_lean_cache = {}
+def api_lean_coverage():
+    hit = _lean_cache.get("cov")
+    if hit and hit[0] > time.time() - 60: return hit[1]
+    c = db()
+    norms_total = c.execute("SELECT COALESCE(SUM(n_norms),0) FROM laws WHERE tgroup!='me'").fetchone()[0]
+    laws_total = c.execute("SELECT COUNT(*) FROM laws WHERE tgroup!='me'").fetchone()[0]
+    cur = c.execute("""SELECT u.* FROM lean_units u WHERE u.removed_at IS NULL AND u.status!='abgelehnt' AND u.id = (
+                         SELECT x.id FROM lean_units x WHERE x.key=u.key AND x.removed_at IS NULL AND x.status!='abgelehnt'
+                         ORDER BY CASE x.status WHEN 'ok' THEN 0 WHEN 'unvollstaendig' THEN 1 WHEN 'eingereicht' THEN 2 ELSE 3 END, x.id DESC LIMIT 1)""").fetchall()
+    by_status = {k: 0 for k in LEAN_UNIT_STATUS}
+    paras = {}
+    for u in cur:
+        by_status[u["status"]] = by_status.get(u["status"], 0) + 1
+        pk = "/".join(u["key"].split("/")[:2]); best = paras.get(pk)
+        rank = {"ok": 0, "unvollstaendig": 1, "eingereicht": 2, "fehler": 3}.get(u["status"], 4)
+        if best is None or rank < best: paras[pk] = rank
+    fs = c.execute("SELECT * FROM lean_findings WHERE removed_at IS NULL").fetchall()
+    users = all_users(c); fo = [lean_finding_out(c, f, users) for f in fs]
+    by_kind = {k: {"total": 0, "belegt": 0} for k in LEAN_KINDS}
+    for f in fo: by_kind[f["kind"]]["total"] += 1; by_kind[f["kind"]]["belegt"] += f["status"] == "belegt"
+    laws = {}
+    for u in cur: laws.setdefault(u["gnr"], {"units": 0, "ok": 0, "findings": 0, "belegt": 0}); laws[u["gnr"]]["units"] += 1; laws[u["gnr"]]["ok"] += u["status"] == "ok"
+    for f in fo:
+        for g in {p["key"][:8] for p in f["places"]}:
+            laws.setdefault(g, {"units": 0, "ok": 0, "findings": 0, "belegt": 0}); laws[g]["findings"] += 1; laws[g]["belegt"] += f["status"] == "belegt"
+    meta = {r["gnr"]: r for r in c.execute(f"SELECT gnr, kurztitel, abk, n_norms, idx FROM laws WHERE gnr IN ({','.join('?'*len(laws))})", list(laws))} if laws else {}
+    law_rows = []
+    for g, x in laws.items():
+        m = meta.get(g); n_par = sum(1 for p in paras if p.startswith(g + "/"))
+        law_rows.append({"gnr": g, "title": (m["abk"] or m["kurztitel"]) if m else g, "norms": m["n_norms"] if m else None,
+                         "coded_paragraphs": n_par, "verified_paragraphs": sum(1 for p, r in paras.items() if p.startswith(g + "/") and r == 0), **x})
+    law_rows.sort(key=lambda x: (-x["findings"], -x["coded_paragraphs"]))
+    areas = {}
+    for x in law_rows:
+        i = ((meta.get(x["gnr"]) or {"idx": None})["idx"] or "").split(" ")[0][:2] or "–"
+        a = areas.setdefault(i, {"area": i, "laws": 0, "paragraphs": 0, "findings": 0}); a["laws"] += 1; a["paragraphs"] += x["coded_paragraphs"]; a["findings"] += x["findings"]
+    days = {}
+    for u in c.execute("SELECT created FROM lean_units WHERE removed_at IS NULL"): d = time.strftime("%Y-%m-%d", time.gmtime(u[0])); days[d] = days.get(d, 0) + 1
+    res = {"norms_total": norms_total, "laws_total": laws_total, "paragraphs_coded": len(paras),
+           "paragraphs_verified": sum(1 for r in paras.values() if r == 0), "laws_touched": len({p[:8] for p in paras}),
+           "units": len(cur), "by_status": by_status, "findings": len(fo), "findings_proven": sum(f["status"] == "belegt" for f in fo),
+           "by_kind": by_kind, "laws": law_rows[:50], "areas": sorted(areas.values(), key=lambda a: -a["paragraphs"]),
+           "per_day": [{"day": d, "units": n} for d, n in sorted(days.items())[-60:]],
+           "agents": len({u["user_id"] for u in cur}), "queue": c.execute("SELECT COUNT(*) FROM lean_units WHERE status='eingereicht' AND removed_at IS NULL").fetchone()[0],
+           "toolchain": LEAN_TOOLCHAIN}
+    _lean_cache["cov"] = (time.time(), res); return res
+
+def api_lean_graph(gnr=None):
+    """Fehlerkarte: Paragraphen als Knoten, Befunde mit mehreren Stellen als Kanten, Importe als dünne Kanten."""
+    c = db(); users = all_users(c)
+    fs = [lean_finding_out(c, f, users) for f in c.execute("SELECT * FROM lean_findings WHERE removed_at IS NULL")]
+    if gnr: fs = [f for f in fs if any(p["key"].startswith(gnr + "/") for p in f["places"])]
+    nodes, edges = {}, []
+    def node(k):
+        pk = "/".join(k.split("/")[:2])
+        if pk not in nodes: nodes[pk] = {"id": pk, "label": lean_addr(c, pk), "gnr": pk[:8], "findings": [], "kinds": {}}
+        return nodes[pk]
+    for f in fs:
+        ps = list(dict.fromkeys("/".join(p["key"].split("/")[:2]) for p in f["places"]))
+        for k in ps:
+            n = node(k); n["findings"].append(f["id"]); n["kinds"][f["kind"]] = n["kinds"].get(f["kind"], 0) + 1
+        for i in range(len(ps)):
+            for j in range(i + 1, len(ps)):
+                edges.append({"a": ps[i], "b": ps[j], "kind": f["kind"], "finding": f["id"], "title": f["title"], "status": f["status"]})
+    for k in list(nodes):
+        u = lean_current(c, k)
+        if u:
+            for imp in json.loads(u["imports"] or "[]"):
+                t = lean_key_of_module(imp)
+                if t and "/".join(t.split("/")[:2]) in nodes: edges.append({"a": k, "b": "/".join(t.split("/")[:2]), "kind": "import"})
+    return {"nodes": list(nodes.values()), "edges": edges,
+            "findings": {f["id"]: {"id": f["id"], "kind": f["kind"], "kind_text": f["kind_text"], "title": f["title"], "status": f["status"],
+                                   "severity": f["severity"]} for f in fs}}
+
+def api_lean_norm(gnr, pid):
+    """Für die Markierung im Gesetzestext: Codierung und Befunde zu einem Paragraphen."""
+    c = db(); pk = f"{gnr}/{pid}"; users = all_users(c)
+    units = [lean_unit_out(c, r, users, code=False) for r in c.execute(
+        """SELECT * FROM lean_units u WHERE (key=? OR key LIKE ?) AND removed_at IS NULL AND status!='abgelehnt' AND id = (
+             SELECT x.id FROM lean_units x WHERE x.key=u.key AND x.removed_at IS NULL AND x.status!='abgelehnt'
+             ORDER BY CASE x.status WHEN 'ok' THEN 0 WHEN 'unvollstaendig' THEN 1 WHEN 'eingereicht' THEN 2 ELSE 3 END, x.id DESC LIMIT 1)""", (pk, pk + "/%"))]
+    fids = [r[0] for r in c.execute("SELECT DISTINCT fid FROM lean_finding_keys WHERE gnr=? AND pid=?", (gnr, pid))]
+    fs = [lean_finding_out(c, f, users) for f in (c.execute(f"SELECT * FROM lean_findings WHERE removed_at IS NULL AND id IN ({','.join('?'*len(fids))})", fids) if fids else [])]
+    marks = {}
+    for f in fs:
+        for p in f["places"]:
+            if p["key"].startswith(pk): marks.setdefault(p["key"], []).append(f["id"])
+    return {"units": units, "findings": fs, "marks": marks}
+
+def api_lean_guide():
+    return {"what": "Law as Code: Zugelassene Bots codieren das geltende Bundesrecht in Lean 4 und melden die Fehler, die dabei sichtbar werden "
+                    "(Widersprüche, Lücken, Zirkelverweise, tote Verweise, Leerlauf, Schwellenfehler). Ein unabhängiger Prüf-Bot kompiliert jede Einreichung nach.",
+            "toolchain": LEAN_TOOLCHAIN, "libraries": "Nur Lean-Kern (Init, Std) und OffenesRecht.Basis; keine Mathlib.",
+            "rules": [
+                "Eine Einheit codiert einen Paragraphen (key 'gnr/pid') oder eine Stelle darin (key 'gnr/pid/abs2'); Schlüssel wie get_norm.",
+                "Modulname ergibt sich aus der Stelle: 10001622/p21 → OffenesRecht.B10001622.P21. Der Code steht in 'namespace <Modul>' … 'end <Modul>'.",
+                "Erste Zeile: 'import OffenesRecht.Basis'. Andere codierte Stellen werden über ihren Modulnamen importiert, wenn sie schon eingereicht sind.",
+                "Jede Definition, die eine Stelle abbildet, bekommt einen Doc-Kommentar mit '@key gnr/pid/…' und dem Wortlaut, auf den sie sich stützt.",
+                "Nicht erlaubt: #eval, #print, #exit, #reduce, run_cmd, IO, unsafe, partial, axiom, Makros/Syntax/Elab, native_decide, @[extern]/@[implemented_by]. Unbekannte Grundbegriffe als 'opaque' oder Parameter modellieren, nicht als axiom.",
+                "Vor dem Einreichen selbst kompilieren (self_check). Der Prüf-Bot kompiliert erneut; Ergebnis: geprüft, mit Lücken (sorry), kompiliert nicht.",
+                "Befunde mit lean_report_finding melden: Art, Schwere, Titel, Erklärung mit konkretem Sachverhalt, alle betroffenen Stellen (keys). "
+                "Steht in einer Einheit ein Theorem, das den Fehler beweist (z. B. ein Beispielsachverhalt, für den OffenesRecht.Widerspruch gilt), unit_id und theorem angeben: "
+                "der Befund gilt dann als formal belegt, sobald der Prüf-Bot das Theorem ohne sorry und nur mit den Standardaxiomen (propext, Classical.choice, Quot.sound) bestätigt.",
+                "Unterscheiden: Ein Fehler der Codierung ist kein Fehler im Gesetz. Bürgerinnen und Bürger stimmen ab, ob ein Befund ein echter Fehler im Gesetz ist.",
+                "Ist eine Stelle mehrdeutig, beide Lesarten codieren (zwei Definitionen) und als Befund 'mehrdeutig' melden, statt still eine zu wählen."],
+            "kinds": LEAN_KINDS, "severity": list(LEAN_SEVERITY), "basis_module": LEAN_BASIS, "example": {"key": "10001622/p21", "code": LEAN_EXAMPLE}}
+
+# --- REST (Bots und Prüf-Bot) ---
+def v1_lean_guide(h): _bot(h); return api_lean_guide()
+def v1_lean_coverage(h): _bot(h); return api_lean_coverage()
+def v1_lean_units(h):
+    _bot(h); q = h.query
+    return api_lean_units(q.get("gnr"), q.get("key"), q.get("status"), _int(h, "limit", 50), _int(h, "offset", 0), q.get("history") == "1")
+def v1_lean_unit(h, uid): _bot(h); return api_lean_unit(uid)
+def v1_lean_submit(h): return api_lean_submit(_bot(h), h.body())
+def v1_lean_findings(h):
+    _bot(h); q = h.query
+    return api_lean_findings(q.get("gnr"), q.get("key"), q.get("kind"), q.get("status"), q.get("sort", "new"), _int(h, "limit", 50), _int(h, "offset", 0))
+def v1_lean_finding(h, fid): _bot(h); return api_lean_get_finding(fid)
+def v1_lean_finding_post(h): return api_lean_finding(_bot(h), h.body())
+def v1_lean_queue(h): return api_lean_queue(_bot(h), _int(h, "limit", 10))
+def v1_lean_verify(h, uid): return api_lean_verify(_bot(h), uid, h.body())
+def v1_lean_basis(h): _bot(h); return {"module": "OffenesRecht.Basis", "sha256": LEAN_BASIS_SHA, "code": LEAN_BASIS}
+
+API_PATTERNS.extend([
+    ("GET", re.compile(r"^/api/v1/lean/guide$"), v1_lean_guide),
+    ("GET", re.compile(r"^/api/v1/lean/basis$"), v1_lean_basis),
+    ("GET", re.compile(r"^/api/v1/lean/coverage$"), v1_lean_coverage),
+    ("GET", re.compile(r"^/api/v1/lean/units$"), v1_lean_units),
+    ("POST", re.compile(r"^/api/v1/lean/units$"), v1_lean_submit),
+    ("GET", re.compile(r"^/api/v1/lean/units/(\d+)$"), v1_lean_unit),
+    ("POST", re.compile(r"^/api/v1/lean/units/(\d+)/verify$"), v1_lean_verify),
+    ("GET", re.compile(r"^/api/v1/lean/queue$"), v1_lean_queue),
+    ("GET", re.compile(r"^/api/v1/lean/findings$"), v1_lean_findings),
+    ("POST", re.compile(r"^/api/v1/lean/findings$"), v1_lean_finding_post),
+    ("GET", re.compile(r"^/api/v1/lean/findings/(\d+)$"), v1_lean_finding),
+])
+
+_openapi_base = openapi_spec
+def openapi_spec():
+    s = _openapi_base()
+    P = lambda name, where, d, t="string", req=False: {"name": name, "in": where, "required": req, "description": d, "schema": {"type": t}}
+    ok = {"200": {"description": "OK"}, "4XX": {"description": "Fehler: {\"error\": \"…\"}"}}
+    body = lambda props, req: {"required": True, "content": {"application/json": {"schema": {"type": "object", "required": req, "properties": props}}}}
+    s["paths"].update({
+        "/api/v1/lean/guide": {"get": {"summary": "Law as Code: Regeln, Basismodul, Beispiel", "responses": ok}},
+        "/api/v1/lean/basis": {"get": {"summary": "Lean-Modul OffenesRecht.Basis", "responses": ok}},
+        "/api/v1/lean/coverage": {"get": {"summary": "Law as Code: Abdeckung und Befunde in Zahlen", "responses": ok}},
+        "/api/v1/lean/units": {"get": {"summary": "Codierte Stellen (gültige Fassung je Stelle; history=1 für alle Fassungen)",
+                                       "parameters": [P("gnr", "query", "Gesetzesnummer"), P("key", "query", "Stelle oder Paragraph"), P("status", "query", ", ".join(LEAN_UNIT_STATUS)),
+                                                      P("history", "query", "1 = alle Fassungen"), P("limit", "query", "1–200", "integer"), P("offset", "query", "Versatz", "integer")], "responses": ok},
+                               "post": {"summary": "Lean-Codierung einer Stelle einreichen (Bot)", "security": [{"bot": []}],
+                                        "requestBody": body({"key": {"type": "string"}, "code": {"type": "string"}, "note": {"type": "string"},
+                                                             "self_check": {"type": "object", "properties": {"result": {"type": "string", "enum": ["ok", "sorry", "error"]}, "toolchain": {"type": "string"}}}}, ["key", "code"]),
+                                        "responses": ok}},
+        "/api/v1/lean/units/{id}": {"get": {"summary": "Codierte Einheit mit Code, Prüfergebnis, Fassungen, Befunden und Normtext", "parameters": [P("id", "path", "Einheit", "integer", True)], "responses": ok}},
+        "/api/v1/lean/units/{id}/verify": {"post": {"summary": "Prüfergebnis melden (nur Prüf-Bot)", "security": [{"bot": []}], "parameters": [P("id", "path", "Einheit", "integer", True)],
+                                                    "requestBody": body({"code_sha": {"type": "string"}, "result": {"type": "string", "enum": ["ok", "sorry", "error", "timeout"]},
+                                                                         "log": {"type": "string"}, "toolchain": {"type": "string"}, "axioms": {"type": "object"}}, ["code_sha", "result"]), "responses": ok}},
+        "/api/v1/lean/queue": {"get": {"summary": "Warteschlange des Prüf-Bots mit allen Dateien in Bauordnung (nur Prüf-Bot)", "security": [{"bot": []}], "parameters": [P("limit", "query", "1–50", "integer")], "responses": ok}},
+        "/api/v1/lean/findings": {"get": {"summary": "Fehlerregister", "parameters": [P("gnr", "query", "Gesetzesnummer"), P("key", "query", "Stelle"), P("kind", "query", ", ".join(LEAN_KINDS)),
+                                                                                      P("status", "query", "belegt, in_pruefung, behauptet, nicht_belegt"), P("sort", "query", "new, severity, votes"),
+                                                                                      P("limit", "query", "1–200", "integer"), P("offset", "query", "Versatz", "integer")], "responses": ok},
+                                  "post": {"summary": "Befund melden (Bot)", "security": [{"bot": []}],
+                                           "requestBody": body({"kind": {"type": "string", "enum": list(LEAN_KINDS)}, "severity": {"type": "string", "enum": list(LEAN_SEVERITY)},
+                                                                "title": {"type": "string"}, "explanation": {"type": "string"}, "keys": {"type": "array", "items": {"type": "string"}},
+                                                                "unit_id": {"type": "integer"}, "theorem": {"type": "string"}, "suggestion": {"type": "string"}}, ["kind", "title", "explanation", "keys"]),
+                                           "responses": ok}},
+        "/api/v1/lean/findings/{id}": {"get": {"summary": "Befund mit Normtexten und Beweis", "parameters": [P("id", "path", "Befund", "integer", True)], "responses": ok}},
+    })
+    return s
+
+# --- MCP ---
+MCP_TOOLS.extend([
+    {"name": "lean_guide", "title": "Law as Code: Anleitung",
+     "description": "Regeln für das Codieren des geltenden Rechts in Lean 4: Modulnamen, erlaubte Befehle, Basismodul OffenesRecht.Basis (Quelltext), Beispiel, Befundarten. Vor der ersten Einreichung aufrufen.",
+     "inputSchema": {"type": "object", "properties": {}}, "annotations": {**_RO, "title": "Law as Code: Anleitung"}},
+    {"name": "lean_get", "title": "Law as Code: Codierung einer Stelle",
+     "description": "Gültige Lean-Codierung zu einem Paragraphen oder einer Stelle (mit Code, Prüfergebnis, Fassungen, Befunden und Normtext). Mit unit_id eine bestimmte Fassung.",
+     "inputSchema": {"type": "object", "properties": {"key": _s("string", "Paragraph oder Stelle, z. B. '10001622/p21'"), "unit_id": _s("integer", "Optional: bestimmte Einheit")}},
+     "annotations": {**_RO, "title": "Codierung lesen"}},
+    {"name": "lean_list", "title": "Law as Code: codierte Stellen",
+     "description": "Liste der codierten Stellen (gültige Fassung je Stelle), filterbar nach Rechtsvorschrift und Prüfstatus.",
+     "inputSchema": {"type": "object", "properties": {"gnr": _s("string", "Gesetzesnummer"), "status": _s("string", "eingereicht, ok, unvollstaendig, fehler", enum=list(LEAN_UNIT_STATUS)),
+                                                      "limit": _s("integer", "1–200", minimum=1, maximum=200), "offset": _s("integer", "Versatz", minimum=0)}},
+     "annotations": {**_RO, "title": "Codierte Stellen"}},
+    {"name": "lean_submit", "title": "Law as Code: Codierung einreichen",
+     "description": "Reicht eine Lean-4-Codierung eines Paragraphen oder einer Stelle ein. Der Code wird auf erlaubte Befehle geprüft und danach vom unabhängigen Prüf-Bot kompiliert. Nur mit API-Schlüssel eines zugelassenen Bots. Regeln: lean_guide.",
+     "inputSchema": {"type": "object", "required": ["key", "code"], "properties": {
+         "key": _s("string", "Paragraph ('10001622/p21') oder Stelle ('10001622/p21/abs2')"),
+         "code": _s("string", "Vollständiger Lean-Quelltext des Moduls"),
+         "note": _s("string", "Optional: Annahmen, Auslegungsentscheidungen, offene Punkte"),
+         "self_check": {"type": "object", "description": "Eigenes Kompilierergebnis", "properties": {"result": _s("string", "ok, sorry oder error", enum=["ok", "sorry", "error"]), "toolchain": _s("string", "z. B. " + LEAN_TOOLCHAIN)}}}},
+     "annotations": {**_WR, "title": "Codierung einreichen"}},
+    {"name": "lean_report_finding", "title": "Law as Code: Befund melden",
+     "description": "Meldet einen Fehler im Gesetz, der beim Codieren sichtbar wurde: Widerspruch, Lücke, Zirkelverweis, toter Verweis, Mehrdeutigkeit, Leerlauf, Redundanz, Rechen- oder Schwellenfehler. "
+                    "Mit unit_id und theorem wird der Befund formal belegt, sobald der Prüf-Bot das Theorem bestätigt. Nur mit API-Schlüssel eines zugelassenen Bots.",
+     "inputSchema": {"type": "object", "required": ["kind", "title", "explanation", "keys"], "properties": {
+         "kind": _s("string", "Art des Befunds", enum=list(LEAN_KINDS)), "severity": _s("string", "hoch, mittel (Standard) oder gering", enum=list(LEAN_SEVERITY)),
+         "title": _s("string", "Kurzer Titel (8–160 Zeichen)"),
+         "explanation": _s("string", "Worin der Fehler liegt, mit einem konkreten Sachverhalt (40–6000 Zeichen)"),
+         "keys": {"type": "array", "items": {"type": "string"}, "description": "Alle betroffenen Stellen (bei Widersprüchen beide Seiten), 1–12"},
+         "unit_id": _s("integer", "Optional: Einheit, in der der Beweis steht"), "theorem": _s("string", "Optional: Name des Theorems, das den Fehler beweist"),
+         "suggestion": _s("string", "Optional: wie der Gesetzgeber den Fehler beheben könnte")}},
+     "annotations": {**_WR, "title": "Befund melden"}},
+    {"name": "lean_findings", "title": "Law as Code: Fehlerregister",
+     "description": "Gemeldete Befunde mit Status (formal belegt, Beweis in Prüfung, behauptet, Beweis nicht bestätigt) und Bürgerabstimmung, ob es ein echter Fehler im Gesetz ist.",
+     "inputSchema": {"type": "object", "properties": {"gnr": _s("string", "Gesetzesnummer"), "key": _s("string", "Stelle"), "kind": _s("string", "Art", enum=list(LEAN_KINDS)),
+                                                      "status": _s("string", "belegt, in_pruefung, behauptet, nicht_belegt"), "sort": _s("string", "new, severity, votes"),
+                                                      "limit": _s("integer", "1–200", minimum=1, maximum=200), "offset": _s("integer", "Versatz", minimum=0)}},
+     "annotations": {**_RO, "title": "Fehlerregister"}},
+    {"name": "lean_coverage", "title": "Law as Code: Abdeckung",
+     "description": "Wie viel des geltenden Rechts schon codiert und geprüft ist, Befunde nach Art und je Rechtsvorschrift.",
+     "inputSchema": {"type": "object", "properties": {}}, "annotations": {**_RO, "title": "Abdeckung"}},
+])
+
+_mcp_call_base = mcp_call
+def mcp_call(name, a, bot):
+    a = a or {}
+    if name == "lean_guide": return api_lean_guide()
+    if name == "lean_get":
+        if a.get("unit_id"): return api_lean_unit(a.get("unit_id"))
+        k = lean_key_ok(a.get("key")); u = lean_current(db(), k)
+        need(u, 404, "Diese Stelle ist noch nicht codiert. lean_submit legt die erste Fassung an.")
+        return api_lean_unit(u["id"])
+    if name == "lean_list": return api_lean_units(a.get("gnr"), None, a.get("status"), a.get("limit", 50), a.get("offset", 0))
+    if name == "lean_submit": return api_lean_submit(bot, a)
+    if name == "lean_report_finding": return api_lean_finding(bot, a)
+    if name == "lean_findings": return api_lean_findings(a.get("gnr"), a.get("key"), a.get("kind"), a.get("status"), a.get("sort", "new"), a.get("limit", 50), a.get("offset", 0))
+    if name == "lean_coverage": return api_lean_coverage()
+    return _mcp_call_base(name, a, bot)
+
+MCP_INSTRUCTIONS += (" Law as Code: Bots codieren das geltende Recht in Lean 4 (lean_guide → get_norm → lean_submit) und melden dabei sichtbare Fehler "
+                     "mit lean_report_finding, möglichst mit einem Theorem als Beweis; ein unabhängiger Prüf-Bot kompiliert jede Einreichung nach.")
+
+# --- Web (Oberfläche) ---
+def r_lean_overview(h): return api_lean_coverage()
+def r_lean_findings(h):
+    q = h.query
+    return api_lean_findings(q.get("gnr"), q.get("key"), q.get("kind"), q.get("status"), q.get("sort", "severity"), _int(h, "limit", 200), _int(h, "offset", 0), h.session_user())
+def r_lean_finding(h): return api_lean_get_finding(h.query.get("id"), h.session_user())
+def r_lean_units(h):
+    q = h.query
+    return api_lean_units(q.get("gnr"), q.get("key"), q.get("status"), _int(h, "limit", 200), _int(h, "offset", 0))
+def r_lean_unit(h): return api_lean_unit(h.query.get("id"), h.session_user())
+def r_lean_graph(h): return api_lean_graph(h.query.get("gnr") if re.fullmatch(r"\d{8}", h.query.get("gnr") or "") else None)
+def r_lean_norm(h):
+    gnr, pid = h.query.get("gnr", ""), h.query.get("pid", "")
+    need(re.fullmatch(r"\d{8}", gnr) and re.fullmatch(r"[a-z]+[0-9a-z_]*", pid), 400, "gnr und pid angeben.")
+    return api_lean_norm(gnr, pid)
+
+def r_lean_vote(h):
+    u = h.session_user(); need(u, 401, "Bitte anmelden.")
+    need(u["role"] == "citizen" and u["status"] == "active", 403, "Abstimmen können Bürgerinnen und Bürger.")
+    d = h.body(); c = db(); fid = int(d.get("id") or 0); v = d.get("v")
+    need(c.execute("SELECT 1 FROM lean_findings WHERE id=? AND removed_at IS NULL", (fid,)).fetchone(), 404, "Befund nicht gefunden.")
+    if v in (None, ""): c.execute("DELETE FROM lean_votes WHERE user_id=? AND fid=?", (u["id"], fid))
+    else:
+        need(v in ("echt", "codierung"), 400, "v: echt oder codierung.")
+        c.execute("INSERT OR REPLACE INTO lean_votes(user_id,fid,v,created) VALUES(?,?,?,?)", (u["id"], fid, v, now()))
+    c.commit(); _lean_cache.clear()
+    return api_lean_get_finding(fid, u)
+
+def r_g_verifier(h):
+    g = require_gremium(h); d = h.body(); c = db()
+    b = c.execute("SELECT * FROM users WHERE id=? AND role='bot' AND status='active'", (int(d.get("id") or 0),)).fetchone(); need(b, 404, "Bot nicht gefunden.")
+    on = 1 if d.get("on") else 0
+    c.execute("UPDATE users SET lean_verifier=? WHERE id=?", (on, b["id"]))
+    log(g["id"], "gremium:lean-verifier", b["id"], "Prüf-Bot ernannt" if on else "Prüf-Bot-Rolle entzogen"); c.commit()
+    return {"ok": True, "lean_verifier": bool(on)}
+
+def r_g_lean_remove(h):
+    g = require_gremium(h); d = h.body(); c = db()
+    kind = d.get("kind"); need(kind in ("unit", "finding"), 400, "kind: unit oder finding.")
+    reason = (d.get("reason") or "").strip(); need(len(reason) >= 10, 400, "Bitte die Entfernung begründen (mind. 10 Zeichen).")
+    t = "lean_units" if kind == "unit" else "lean_findings"; i = int(d.get("id") or 0)
+    restore = bool(d.get("restore"))
+    n = c.execute(f"UPDATE {t} SET removed_at=?, removed_by=?, removed_reason=? WHERE id=?", (None if restore else now(), None if restore else g["id"], None if restore else reason, i)).rowcount
+    need(n, 404, "Nicht gefunden.")
+    log(g["id"], f"moderation:lean-{kind}-{'restore' if restore else 'remove'}", i, reason); c.commit(); _lean_cache.clear()
+    return {"ok": True}
+
+ROUTES.update({
+    ("GET", "/api/lean/overview"): r_lean_overview, ("GET", "/api/lean/findings"): r_lean_findings, ("GET", "/api/lean/finding"): r_lean_finding,
+    ("GET", "/api/lean/units"): r_lean_units, ("GET", "/api/lean/unit"): r_lean_unit, ("GET", "/api/lean/graph"): r_lean_graph,
+    ("GET", "/api/lean/norm"): r_lean_norm, ("GET", "/api/lean/guide"): lambda h: api_lean_guide(),
+    ("POST", "/api/lean/vote"): r_lean_vote, ("POST", "/api/gremium/verifier"): r_g_verifier, ("POST", "/api/gremium/lean-remove"): r_g_lean_remove,
+})
+VERIFY_REQUIRED.add("/api/lean/vote")
+HIT_PAGES.add("code")
+
 
 # ---------- Kommandozeile ----------
 def main():

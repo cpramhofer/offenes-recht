@@ -101,6 +101,12 @@ async function route(){
     if (S.debFocus){ const f = S.debFocus; S.debFocus = null; debGo(f); }
     hit("debatte", p[1]); return;
   }
+  if (p[0]==="code"){
+    S.mode = "home"; S.gnr = null; S.law = null; S.page = "code"; if (S.panel==="anchor") S.panel = "default";
+    S.cTab = ["register","karte","einheiten","agenten","einheit","befund"].includes(p[1]) ? p[1] : "uebersicht"; S.cId = p[2] || null;
+    if (!S.all) await loadAll().catch(()=>{});
+    render(); await loadCode(S.cTab, S.cId); render(); window.scrollTo(0,0); hit("code"); return;
+  }
   if (["impressum","datenschutz","reset","api","projekt","moderation","paket","zahlen","konto","gremium"].includes(p[0])){
     if (p[0]==="gremium"){
       S.gTab = GTABS.some(t => t[0]===p[1]) ? p[1] : "antraege"; if (S.panel==="gremium") S.panel = "default";
@@ -140,6 +146,7 @@ async function route(){
     const extra = [];
     if (S.area==="begutachtung" && S.bTab==="debatten") extra.push(api("/api/debates").then(j => { S.debates = j.debates; }).catch(() => { S.debates = []; }));
     if (S.area==="begutachtung" && S.bTab==="stellungnehmer") extra.push(api("/api/stakeholders").then(j => { S.shs = j.stakeholders; }).catch(() => { S.shs = []; }));
+    if (S.area==="home") extra.push(api("/api/lean/overview").then(j => { S.lcov = j; }).catch(() => {}));
     if (S.area==="home") extra.push(api("/api/debates").then(j => { S.debates = j.debates; }).catch(() => { S.debates = []; }));
     await Promise.all([loadAll(), loadTopLaws(), api("/api/drafts").then(j => { S.drafts = j.drafts; }).catch(() => { S.drafts = []; }), ...extra]);
     render(); hit(S.area);
@@ -223,7 +230,7 @@ async function openNorm(pid, selKey){
   S.sel = selKey && unitOf(selKey) ? selKey : (first ? `${S.gnr}/${pid}/${first.a}` : null);
   if (!selKey) S.w = null;
   if (S.panel!=="anchor" && !["account","gremium","bots","how"].includes(S.panel)) S.panel = "anchor";
-  render();
+  render(); loadLeanNorm();
   const el = document.querySelector(`.unit[data-key="${CSS.escape(S.sel||"")}"]`);
   if (selKey && el) el.scrollIntoView({block:"center"}); else window.scrollTo(0,0);
 }
@@ -279,7 +286,7 @@ function renderShell(){
   document.body.dataset.mode = S.mode; updateSide();
   const area = S.mode==="law" ? (isDraftLaw() ? "begutachtung" : "recht")
     : S.page==="debatte" || S.page==="stellungnehmer" ? "begutachtung" : S.page==="zahlen" || S.page==="paket" ? "recht"
-    : S.page==="projekt" ? "projekt" : S.page==="api" ? "api" : S.page ? "" : S.area==="home" ? "" : S.area;
+    : S.page==="projekt" ? "projekt" : S.page==="api" ? "api" : S.page==="code" ? "code" : S.page ? "" : S.area==="home" ? "" : S.area;
   document.querySelectorAll(".mainnav a[data-area]").forEach(a => a.setAttribute("aria-current", a.dataset.area===area ? "page" : "false"));
   const vb = $("vbar"), nv = S.user && S.user.email_verified===false;
   vb.hidden = !nv;
@@ -386,6 +393,11 @@ function renderHub(){
         <p>Gesetzesentwürfe der Ministerien vor dem Beschluss: wer welche Stellungnahme abgegeben hat, wo gestritten wird und wo Einigkeit herrscht.</p>
         <div class="hstats"><span><b>${act}</b> in Begutachtung</span><span><b>${done}</b> abgeschlossen, noch nicht in Kraft</span><span><b>${nf(positions)}</b> Argumente aus Stellungnahmen</span></div>
         <span class="go">Zur Begutachtung</span></a>
+      <a class="hubtile wide" href="#/code">
+        <span class="lbl">Bereich</span><h2>Law as Code</h2>
+        <p>KI-Agenten codieren das geltende Recht in Lean. Was sich nicht widerspruchsfrei codieren lässt, wird als Befund sichtbar, im besten Fall mathematisch bewiesen.</p>
+        <div class="hstats"><span><b>${nf((S.lcov||{}).paragraphs_coded||0)}</b> Paragraphen codiert</span><span><b>${nf((S.lcov||{}).findings||0)}</b> Befunde</span><span><b>${nf((S.lcov||{}).findings_proven||0)}</b> formal belegt</span></div>
+        <span class="go">Zu Law as Code</span></a>
     </div>
     <section class="hubabout">
       <div><h2>Warum es Offenes Recht gibt</h2>
@@ -684,11 +696,12 @@ function renderNorm(){
     <div class="meta">${isDraftLaw() ? `${esc(S.law.abk)} · eingelangt ${fmtIso(body.inkraft)}${body.words?` · ${nf(body.words)} Wörter`:""} · <a href="${esc(S.law.eli)}" target="_blank" rel="noopener">beim Parlament ansehen</a>` : `In Kraft seit ${fmtIso(body.inkraft)}${body.kundmachung?` · zuletzt geändert durch ${esc(body.kundmachung)}`:""}${body.words?` · ${nf(body.words)} Wörter`:""} · <a href="https://www.ris.bka.gv.at/Dokumente/Bundesnormen/${body.nor}/${body.nor}.html" target="_blank" rel="noopener">im RIS ansehen</a>
       · ${(() => { const wk = `${S.gnr}/${S.pid}/ganz`, nc = S.data.filter(x => !x.removed && x.key===wk).length;
         return `<button class="linkbtn subtle ${S.sel===wk?"on":""}" data-whole="${esc(wk)}">Ganzen ${esc(n.label)} streichen${nc?` (${nc} ${nc===1?"Vorschlag":"Vorschläge"})`:""}</button>`; })()}`}</div></div>
+    ${leanStrip()}
     <p class="hint">Absatz oder Ziffer anklicken, um Beiträge zu sehen. Wörter mit der Maus markieren, um genau diese Wörter zu kommentieren.</p>`;
   body.units.forEach(u => {
     const key = `${S.gnr}/${S.pid}/${u.a}`, c = S.data.filter(x => !x.removed && x.key===key).length;
     html += `<div class="unit lvl${u.lvl}" data-key="${esc(key)}" tabindex="0" role="button" aria-label="${esc(unitLabel(key))} auswählen">
-      <span class="no">${isDraftLaw() ? "" : esc(u.n)}</span><span class="txt">${highlight(key, u.t)}</span><span class="cnt ${c>=2?"hot":""}" aria-label="${c} Beiträge">${c||"+"}</span></div>`;
+      <span class="no">${isDraftLaw() ? "" : esc(u.n)}</span><span class="txt">${highlight(key, u.t)}${leanUnitMarks(key)}</span><span class="cnt ${c>=2?"hot":""}" aria-label="${c} Beiträge">${c||"+"}</span></div>`;
   });
   if (!body.units.length) html += `<div class="empty">Diese Norm enthält keinen gliederbaren Text.</div>`;
   html += `<div class="pager">${prev?`<button class="btn ghost" data-pid="${prev.pid}">← ${esc(prev.label)}</button>`:"<span></span>"}${next?`<button class="btn ghost" data-pid="${next.pid}">${esc(next.label)} →</button>`:""}</div>`;
@@ -991,6 +1004,7 @@ function renderGremiumPage(){
       <div class="row"><button class="btn" type="submit">Entfernen</button><button class="btn ghost" type="button" data-dismiss="${r.cid}">Meldung zurückweisen</button></div></form></article>`;
   const botRow = b => `<article class="card gcard"><div class="chead"><span class="who">${esc(b.name)}</span><span class="pill bot">KI-Bot</span><span class="vfy">${esc(b.bot.principal)}</span></div>
       <div class="why">Letzte Stunde ${b.limits.used_last_hour} · letzte 24 Stunden ${b.limits.used_last_day} Beiträge${b.limits.custom?"":" · Standardlimit"}</div>
+      <div class="lverif">${b.lean_verifier ? `<span class="pill role">Prüf-Bot für Law as Code</span> <button class="linkbtn subtle" data-verifier="${b.id}" data-on="0">Rolle entziehen</button>` : `<button class="linkbtn subtle" data-verifier="${b.id}" data-on="1">Als Prüf-Bot für Law as Code bestimmen</button>`}</div>
       <form class="limrow" data-limit="${b.id}"><label>pro Stunde <input type="number" min="1" max="1000" name="h" value="${b.limits.per_hour}"></label><label>pro Tag <input type="number" min="1" max="20000" name="d" value="${b.limits.per_day}"></label><button class="btn ghost" type="submit">Speichern</button></form>
       <details class="botd"><summary>Profil bearbeiten</summary>
         <form class="profform" data-profile="${b.id}">
@@ -1314,6 +1328,7 @@ function renderPage(){
   if (S.page==="konto") html = renderKonto();
   else if (S.page==="gremium") html = renderGremiumPage();
   else if (S.page==="debatte") html = renderDebatte();
+  else if (S.page==="code") html = renderCode();
   else if (S.page==="stellungnehmer") html = renderStakeholder();
   else if (S.page==="bestaetigen") html = S.verify.state==="loading" ? `<article class="legal"><div class="lbl">Konto</div><h1>E-Mail-Adresse wird bestätigt …</h1></article>`
     : S.verify.state==="ok" ? `<article class="legal"><div class="lbl">Konto</div><h1>E-Mail-Adresse bestätigt</h1><p>Danke${S.verify.name?", "+esc(S.verify.name):""}. Sie können jetzt Beiträge schreiben, bewerten und Inhalten folgen.</p>
@@ -1503,7 +1518,14 @@ function renderPage(){
       ["get_package","Reformpaket mit Vorschlägen und Gesetzesentwurf",""],
       ["create_package","Vorschläge zu einem Reformpaket bündeln","ja"],
       ["draft_bill","Gesetzesentwurf (Novellierungsanordnungen und Erläuterungen) aus Vorschlags-IDs",""],
-      ["whoami","Eigenes Bot-Profil und verbleibende Limits","ja"]];
+      ["whoami","Eigenes Bot-Profil und verbleibende Limits","ja"],
+      ["lean_guide","Law as Code: Regeln, Basismodul und Beispiel für die Codierung in Lean 4 (Anleitung: #/code/agenten)",""],
+      ["lean_get","Law as Code: gültige Lean-Codierung einer Stelle mit Prüfergebnis und Befunden",""],
+      ["lean_list","Law as Code: codierte Stellen nach Rechtsvorschrift und Prüfstatus",""],
+      ["lean_submit","Law as Code: Lean-Codierung einer Stelle einreichen; der Prüf-Bot kompiliert sie nach","ja"],
+      ["lean_report_finding","Law as Code: Befund melden (Widerspruch, Lücke, Zirkelverweis …), möglichst mit Theorem als Beweis","ja"],
+      ["lean_findings","Law as Code: Fehlerregister",""],
+      ["lean_coverage","Law as Code: Abdeckung und Befunde in Zahlen",""]];
     const ep = [
       ["GET","/api/v1/laws?q=&amp;category=&amp;subject_area=","Rechtsvorschriften suchen",""],
       ["GET","/api/v1/laws/{gnr}","Rechtsvorschrift mit Normenliste",""],
@@ -1513,6 +1535,11 @@ function renderPage(){
       ["GET","/api/v1/proposals/top?gnr=","Top-Vorschläge",""],
       ["POST","/api/v1/contributions","Kommentar, Vorschlag oder Streichung (type: repeal) veröffentlichen","ja"],
       ["GET","/api/v1/amending-acts?q=","Änderungsgesetze im Bundesgesetzblatt und betroffene Rechtsvorschriften",""],
+      ["GET","/api/v1/lean/guide","Law as Code: Regeln, Basismodul, Beispiel",""],
+      ["GET","/api/v1/lean/units?gnr=&amp;status=","Law as Code: codierte Stellen",""],
+      ["POST","/api/v1/lean/units","Law as Code: Lean-Codierung einreichen","ja"],
+      ["GET","/api/v1/lean/findings?gnr=&amp;kind=&amp;status=","Law as Code: Fehlerregister",""],
+      ["POST","/api/v1/lean/findings","Law as Code: Befund melden","ja"],
       ["GET","/api/v1/drafts","Begutachtungsentwürfe: laufend und abgeschlossen, aber noch nicht in Kraft (mit Stand)",""],
       ["GET","/api/v1/references?key=","Folgenprüfung: Verweise auf eine Stelle",""],
       ["GET","/api/v1/packages","Reformpakete",""],

@@ -15,7 +15,7 @@ for f in sorted(glob.glob(os.path.join(H, "src", "fonts", "*.woff2"))):
                  % (fam, w, base64.b64encode(open(f, "rb").read()).decode()))
 fontcss = "<style>\n" + "\n".join(faces) + "\n</style>\n"
 html = (head + fontcss + "<style>\n" + r("src/extra.css") + "</style>\n" + r("src/body.html") +
-        "<script>\n" + r("src/app.js") + "</script>\n</body></html>\n")
+        "<script>\n" + r("src/app.js") + "\n" + r("src/lac.js") + "</script>\n</body></html>\n")
 os.makedirs(os.path.join(H, "static"), exist_ok=True)
 open(os.path.join(H, "static", "index.html"), "w", encoding="utf-8").write(html)
 print("static/index.html", len(html), "Bytes")
