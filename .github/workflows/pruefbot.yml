@@ -4,7 +4,7 @@
 name: Prüf-Bot Law as Code
 on:
   schedule:
-    - cron: "*/30 * * * *"
+    - cron: "7,22,37,52 * * * *"   # nicht zur vollen/halben Stunde: dort verwirft GitHub geplante Läufe bei Last häufig
   workflow_dispatch:
 concurrency:
   group: pruefbot
