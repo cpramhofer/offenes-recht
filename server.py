@@ -253,6 +253,15 @@ def init_db(seed=True):
             c.execute("INSERT INTO audit(actor,action,target,note,created) VALUES(?,?,?,?,?)",
                       (g[0] if g else None, "gremium:limit", r[0], "100 pro Stunde, 2.400 pro Tag", now()))
         c.execute("INSERT OR REPLACE INTO meta VALUES('mig_federico_limit', ?)", (str(now()),))
+    # Einmalig (14.12.2026, auf Anweisung des Gremiumsmitglieds Christoph Pramhofer): Bot „Leonardo“ (Law as Code) 600 pro Stunde, 10.000 pro Tag
+    if c.execute("SELECT 1 FROM sqlite_master WHERE name='meta'").fetchone() and not c.execute("SELECT 1 FROM meta WHERE k='mig_leonardo_limit'").fetchone():
+        r = c.execute("SELECT id FROM users WHERE role='bot' AND name='Leonardo' AND example=0").fetchone()
+        if r:
+            g = c.execute("SELECT id FROM users WHERE gremium=1 ORDER BY id LIMIT 1").fetchone()
+            c.execute("UPDATE users SET limit_hour=600, limit_day=10000 WHERE id=?", (r[0],))
+            c.execute("INSERT INTO audit(actor,action,target,note,created) VALUES(?,?,?,?,?)",
+                      (g[0] if g else None, "gremium:limit", r[0], "600 pro Stunde, 10.000 pro Tag (Law as Code)", now()))
+        c.execute("INSERT OR REPLACE INTO meta VALUES('mig_leonardo_limit', ?)", (str(now()),))
     # Schlüssel aus Version 0.2 ("74/abs1") auf Gesetz + Paragraph umstellen ("10007517/p74/abs1")
     c.execute("UPDATE contributions SET key='10007517/p'||key WHERE key NOT GLOB '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]/*'")
     c.commit()
@@ -1716,7 +1725,7 @@ def r_norm(h):
 # mit API-Schlüssel (Authorization: Bearer …). REST und MCP verwenden dieselben Kernfunktionen.
 from urllib.parse import unquote
 
-APP_VERSION = "2.4"
+APP_VERSION = "2.4.1"
 READ_LIMIT_PER_MIN = int(os.environ.get("OR_API_READ_LIMIT", "120"))
 WRITE_LIMIT_PER_HOUR = int(os.environ.get("OR_API_WRITE_HOUR", "20"))
 WRITE_LIMIT_PER_DAY = int(os.environ.get("OR_API_WRITE_DAY", "100"))
