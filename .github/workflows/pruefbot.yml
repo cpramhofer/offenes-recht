@@ -14,7 +14,7 @@ permissions:
 jobs:
   pruefen:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - name: Prüf-Bot holen (ohne fremde Actions; Commit dieses Laufs)
         run: git clone --quiet --no-checkout --filter=blob:none "https://github.com/${GITHUB_REPOSITORY}.git" repo && git -C repo checkout --quiet "$GITHUB_SHA" -- pruefbot && mv repo/pruefbot .
@@ -30,4 +30,4 @@ jobs:
           OR_API: https://offenesrecht.at
         run: |
           if [ -z "$OR_PRUEF_KEY" ]; then echo "Secret OR_PRUEF_KEY fehlt – Prüf-Bot noch nicht eingerichtet."; exit 0; fi
-          python3 pruefbot/pruefbot.py --sandbox docker --max 40 --minutes 25
+          python3 pruefbot/pruefbot.py --sandbox docker --max 2000 --minutes 25
