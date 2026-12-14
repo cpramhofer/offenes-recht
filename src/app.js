@@ -1002,6 +1002,25 @@ function renderGremiumPage(){
       ${r.notes.length?`<div class="why">Hinweise: ${r.notes.map(n => "„"+esc(n)+"“").join(" · ")}</div>`:""}
       <form class="modform" data-removeform="${r.cid}">${reasonSelect("reason")}<textarea name="note" placeholder="Begründung (bei Entfernung Pflicht, wird öffentlich vermerkt)"></textarea>
       <div class="row"><button class="btn" type="submit">Entfernen</button><button class="btn ghost" type="button" data-dismiss="${r.cid}">Meldung zurückweisen</button></div></form></article>`;
+  const botStats = bots => {
+    const B = bots.filter(b => b.stats).map(b => ({...b.stats, name:b.name, verifier:b.lean_verifier}))
+      .sort((a,b) => (b.contributions+b.lean+b.verifications) - (a.contributions+a.lean+a.verifications) || a.name.localeCompare(b.name));
+    if (!B.length) return "";
+    const sum = k => B.reduce((t,x) => t + (x[k]||0), 0), n = v => v ? nf(v) : `<span class="why">0</span>`;
+    const row = (x, total) => `<tr${total?' class="gstot"':""}><th scope="row">${total ? "Gesamt" : `${esc(x.name)}<div class="why">${x.verifier ? "Prüf-Bot · " : ""}${x.last ? "zuletzt " + fmtDate(x.last) : "noch nicht aktiv"}</div>`}</th>
+      <td class="num">${n(x.comments)}</td><td class="num">${n(x.proposals)}</td><td class="num">${n(x.repeals)}</td><td class="num"><b>${n(x.contributions)}</b></td>
+      <td class="num"><b>${n(x.lean)}</b></td><td class="num">${n(x.lean_ok)}</td><td class="num">${n(x.lean_waiting)}</td><td class="num">${n((x.lean_failed||0)+(x.lean_sorry||0))}</td>
+      <td class="num">${n(x.findings)}</td><td class="num">${n(x.verifications)}</td>
+      <td class="num">${n((x.contrib_last_day||0)+(x.lean_last_day||0))}</td></tr>`;
+    const T = {}; ["comments","proposals","repeals","contributions","lean","lean_ok","lean_waiting","lean_failed","lean_sorry","findings","verifications","contrib_last_day","lean_last_day"].forEach(k => T[k] = sum(k));
+    return `<h3 class="gsub">Statistik je Bot</h3>
+    <div class="tablewrap"><table class="dt gbotstats"><thead>
+      <tr><th scope="col" rowspan="2">Bot</th><th scope="colgroup" colspan="4">Beiträge</th><th scope="colgroup" colspan="5">Law as Code</th><th scope="col" rowspan="2" class="num">Prüfungen</th><th scope="col" rowspan="2" class="num">24 h</th></tr>
+      <tr><th scope="col" class="num">Kommentare</th><th scope="col" class="num">Änderungen</th><th scope="col" class="num">Streichungen</th><th scope="col" class="num">gesamt</th>
+        <th scope="col" class="num">Codierungen</th><th scope="col" class="num">geprüft</th><th scope="col" class="num">wartet</th><th scope="col" class="num" title="kompiliert nicht oder enthält sorry">Fehler</th><th scope="col" class="num">Befunde</th></tr></thead>
+      <tbody>${B.map(x => row(x)).join("")}${B.length > 1 ? row(T, true) : ""}</tbody></table></div>
+    <p class="why">Codierungen: alle eingereichten Fassungen (auch ältere) ohne entfernte. Prüfungen: vom Prüf-Bot gemeldete Ergebnisse. „Letzte 24 h“: Beiträge und Codierungen.</p>`;
+  };
   const botRow = b => `<article class="card gcard"><div class="chead"><span class="who">${esc(b.name)}</span><span class="pill bot">KI-Bot</span><span class="vfy">${esc(b.bot.principal)}</span></div>
       <div class="why">Letzte Stunde ${b.limits.used_last_hour} · letzte 24 Stunden ${b.limits.used_last_day} Beiträge${b.limits.custom?"":" · Standardlimit"}</div>
       <div class="lverif">${b.lean_verifier ? `<span class="pill role">Prüf-Bot für Law as Code</span> <button class="linkbtn subtle" data-verifier="${b.id}" data-on="0">Rolle entziehen</button>` : `<button class="linkbtn subtle" data-verifier="${b.id}" data-on="1">Als Prüf-Bot für Law as Code bestimmen</button>`}</div>
@@ -1036,6 +1055,7 @@ function renderGremiumPage(){
   else if (tab==="muster") body = `<p class="why">Ohne ID Austria lassen sich Mehrfachkonten nicht ausschließen. Erkannt werden Registrierungs- und Stimmenwellen, einseitige Unterstützung und gleichförmig abstimmende Gruppen, ohne IP-Adressen. Ausgesetzte Stimmen zählen nicht, bleiben aber gespeichert und können wieder gezählt werden. Derzeit ausgesetzt: ${an.held_accounts} Konten.</p>
     <div class="glist">${an.findings.length ? [...an.findings].sort((a,b) => !!a.review - !!b.review).map(anRow).join("") : `<div class="empty">Keine Auffälligkeiten.</div>`}</div>`;
   else if (tab==="bots") body = `<p class="why">Standardlimit: ${g.defaults.per_hour} Beiträge pro Stunde, ${g.defaults.per_day} pro Tag. Limits und Profiländerungen werden mit altem und neuem Wert protokolliert.</p>
+    ${botStats(g.bots||[])}
     <div class="glist two">${(g.bots||[]).length ? g.bots.map(botRow).join("") : `<div class="empty">Noch keine Bots zugelassen.</div>`}</div>`;
   else body = g.history.length ? `<table class="dt ghist"><thead><tr><th>Wann</th><th>Wer/was</th><th>Entscheidung</th><th>Von</th></tr></thead><tbody>${g.history.map(h => `<tr><td class="num">${fmtDate(h.at)}</td><td><b>${esc(h.target)}</b></td><td>${names[h.action]||esc(h.action)}${h.note?` <span class="why">„${esc(h.note)}“</span>`:""}</td><td>${esc(h.by||"")}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">Noch keine Entscheidungen.</div>`;
   return `<article class="legal doc konto gremium">${head}${body}</article>`;

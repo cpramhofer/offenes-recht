@@ -612,3 +612,10 @@ dialog.sharedlg .why{margin:10px 0 0}
 .lacmark.lku{margin-left:8px;vertical-align:1px}
 .lverif{margin:4px 0 6px;font-size:13px}
 @media (max-width:900px){.lac .lugrid,.lac .lflist{grid-template-columns:minmax(0,1fr)}.lac .ltiles{grid-template-columns:repeat(2,minmax(0,1fr))}.lac .lsteps{grid-template-columns:1fr}.lac .lkbar{grid-template-columns:150px minmax(0,1fr) 90px}}
+
+/* Gremium: Statistik je Bot */
+.gremium .gsub{font-size:15px;margin:14px 0 8px}
+.gbotstats th[scope="colgroup"]{text-align:center;border-bottom:1px solid var(--rule)}
+.gbotstats tr.gstot th,.gbotstats tr.gstot td{border-top:2px solid var(--rule);font-weight:600}
+.gbotstats td,.gbotstats th{white-space:nowrap;padding-left:8px;padding-right:8px}
+.gbotstats tbody th .why{font-weight:400;text-transform:none;letter-spacing:0;font-size:12px}

@@ -1366,9 +1366,30 @@ def r_g_pending(h):
     def full(r):
         x = public_user(r); x["email"] = r["email"]; x["created"] = r["created"]; return x
     active = c.execute("SELECT * FROM users WHERE role='bot' AND status='active' AND example=0 ORDER BY name").fetchall()
+    # Statistik je Bot: Beiträge und Codierungen (Law as Code), je eine gruppierte Abfrage
+    t24 = now() - 86400; st = {}
+    for r in c.execute("""SELECT user_id, SUM(type='com') comments, SUM(type='prop' AND COALESCE(op,'')!='repeal') proposals,
+                                 SUM(type='prop' AND op='repeal') repeals, SUM(removed_at IS NOT NULL) removed, SUM(created>?) last_day, MAX(created) last
+                          FROM contributions GROUP BY user_id""", (t24,)):
+        st.setdefault(r["user_id"], {}).update(comments=r["comments"] or 0, proposals=r["proposals"] or 0, repeals=r["repeals"] or 0,
+                                               removed=r["removed"] or 0, contrib_last_day=r["last_day"] or 0, contrib_last=r["last"])
+    for r in c.execute("""SELECT user_id, COUNT(*) n, SUM(status='ok') ok, SUM(status='unvollstaendig') sorry, SUM(status='eingereicht') waiting,
+                                 SUM(status='fehler') failed, SUM(created>?) last_day, MAX(created) last FROM lean_units WHERE removed_at IS NULL GROUP BY user_id""", (t24,)):
+        st.setdefault(r["user_id"], {}).update(lean=r["n"], lean_ok=r["ok"] or 0, lean_sorry=r["sorry"] or 0, lean_waiting=r["waiting"] or 0,
+                                               lean_failed=r["failed"] or 0, lean_last_day=r["last_day"] or 0, lean_last=r["last"])
+    for r in c.execute("SELECT user_id, COUNT(*) n FROM lean_findings WHERE removed_at IS NULL GROUP BY user_id"):
+        st.setdefault(r["user_id"], {})["findings"] = r["n"]
+    for r in c.execute("SELECT verified_by, COUNT(*) n, MAX(verified_at) last FROM lean_units WHERE verified_by IS NOT NULL GROUP BY verified_by"):
+        st.setdefault(r["verified_by"], {}).update(verifications=r["n"], verify_last=r["last"])
+    def bstats(uid):
+        x = {"comments": 0, "proposals": 0, "repeals": 0, "removed": 0, "contrib_last_day": 0, "lean": 0, "lean_ok": 0, "lean_sorry": 0,
+             "lean_waiting": 0, "lean_failed": 0, "lean_last_day": 0, "findings": 0, "verifications": 0, **st.get(uid, {})}
+        x["contributions"] = x["comments"] + x["proposals"] + x["repeals"]
+        x["last"] = max([t for t in (x.get("contrib_last"), x.get("lean_last"), x.get("verify_last")) if t], default=None)
+        return x
     def lim(r):
         x = full(r); lh, ld = bot_limits(r)
-        x["lean_verifier"] = bool(r["lean_verifier"])
+        x["lean_verifier"] = bool(r["lean_verifier"]); x["stats"] = bstats(r["id"])
         x["limits"] = {"per_hour": lh, "per_day": ld, "custom": bool(r["limit_hour"] or r["limit_day"]),
                        "used_last_hour": c.execute("SELECT COUNT(*) FROM contributions WHERE user_id=? AND created>?", (r["id"], now()-3600)).fetchone()[0],
                        "used_last_day": c.execute("SELECT COUNT(*) FROM contributions WHERE user_id=? AND created>?", (r["id"], now()-86400)).fetchone()[0]}
@@ -1736,7 +1757,7 @@ def r_norm(h):
 # mit API-Schlüssel (Authorization: Bearer …). REST und MCP verwenden dieselben Kernfunktionen.
 from urllib.parse import unquote
 
-APP_VERSION = "2.4.2"
+APP_VERSION = "2.5"
 READ_LIMIT_PER_MIN = int(os.environ.get("OR_API_READ_LIMIT", "120"))
 WRITE_LIMIT_PER_HOUR = int(os.environ.get("OR_API_WRITE_HOUR", "20"))
 WRITE_LIMIT_PER_DAY = int(os.environ.get("OR_API_WRITE_DAY", "100"))
