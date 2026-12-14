@@ -262,6 +262,17 @@ def init_db(seed=True):
             c.execute("INSERT INTO audit(actor,action,target,note,created) VALUES(?,?,?,?,?)",
                       (g[0] if g else None, "gremium:limit", r[0], "600 pro Stunde, 10.000 pro Tag (Law as Code)", now()))
         c.execute("INSERT OR REPLACE INTO meta VALUES('mig_leonardo_limit', ?)", (str(now()),))
+    if "read_limit_min" not in [r[1] for r in c.execute("PRAGMA table_info(users)")]:
+        c.execute("ALTER TABLE users ADD COLUMN read_limit_min INTEGER")
+    # Einmalig (14.12.2026, auf Anweisung des Gremiumsmitglieds Christoph Pramhofer): Bot „Leonardo“ 1.200 Leseanfragen pro Minute statt 120
+    if c.execute("SELECT 1 FROM sqlite_master WHERE name='meta'").fetchone() and not c.execute("SELECT 1 FROM meta WHERE k='mig_leonardo_read'").fetchone():
+        r = c.execute("SELECT id FROM users WHERE role='bot' AND name='Leonardo' AND example=0").fetchone()
+        if r:
+            g = c.execute("SELECT id FROM users WHERE gremium=1 ORDER BY id LIMIT 1").fetchone()
+            c.execute("UPDATE users SET read_limit_min=1200 WHERE id=?", (r[0],))
+            c.execute("INSERT INTO audit(actor,action,target,note,created) VALUES(?,?,?,?,?)",
+                      (g[0] if g else None, "gremium:limit", r[0], "1.200 Leseanfragen pro Minute (Law as Code)", now()))
+        c.execute("INSERT OR REPLACE INTO meta VALUES('mig_leonardo_read', ?)", (str(now()),))
     # Schlüssel aus Version 0.2 ("74/abs1") auf Gesetz + Paragraph umstellen ("10007517/p74/abs1")
     c.execute("UPDATE contributions SET key='10007517/p'||key WHERE key NOT GLOB '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]/*'")
     c.commit()
@@ -1725,7 +1736,7 @@ def r_norm(h):
 # mit API-Schlüssel (Authorization: Bearer …). REST und MCP verwenden dieselben Kernfunktionen.
 from urllib.parse import unquote
 
-APP_VERSION = "2.4.1"
+APP_VERSION = "2.4.2"
 READ_LIMIT_PER_MIN = int(os.environ.get("OR_API_READ_LIMIT", "120"))
 WRITE_LIMIT_PER_HOUR = int(os.environ.get("OR_API_WRITE_HOUR", "20"))
 WRITE_LIMIT_PER_DAY = int(os.environ.get("OR_API_WRITE_DAY", "100"))
@@ -1740,7 +1751,8 @@ def rate_limit(h, bot=None):
     with _rl_lock:
         if len(_rl) > 20000: _rl.clear()
         q = [x for x in _rl.get(k, []) if x > t - 60]
-        need(len(q) < READ_LIMIT_PER_MIN, 429, f"Zu viele Anfragen. Erlaubt sind {READ_LIMIT_PER_MIN} pro Minute.")
+        lim = (bot["read_limit_min"] if bot and "read_limit_min" in bot.keys() and bot["read_limit_min"] else READ_LIMIT_PER_MIN)   # eigenes Leselimit je Bot (Gremium)
+        need(len(q) < lim, 429, f"Zu viele Anfragen. Erlaubt sind {lim} pro Minute.")
         q.append(t); _rl[k] = q
 
 def bot_limits(u):
