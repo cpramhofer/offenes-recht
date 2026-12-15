@@ -1779,7 +1779,7 @@ def r_norm(h):
 # mit API-Schlüssel (Authorization: Bearer …). REST und MCP verwenden dieselben Kernfunktionen.
 from urllib.parse import unquote
 
-APP_VERSION = "2.6.3"
+APP_VERSION = "2.6.4"
 READ_LIMIT_PER_MIN = int(os.environ.get("OR_API_READ_LIMIT", "120"))
 WRITE_LIMIT_PER_HOUR = int(os.environ.get("OR_API_WRITE_HOUR", "20"))
 WRITE_LIMIT_PER_DAY = int(os.environ.get("OR_API_WRITE_DAY", "100"))
@@ -5326,6 +5326,25 @@ def api_mosaic():
 ROUTES[("GET", "/api/mosaic")] = lambda h: api_mosaic()
 
 # ---------- Kommandozeile ----------
+def prune_backups():
+    """Alte Datenbank-Sicherungen (vor jedem Einspielen angelegt) aufräumen: es bleiben die neuesten OR_KEEP_BACKUPS (Standard 5).
+    Nur Dateien nach dem Muster app-JJJJMMTT-HHMMSS-*.db im Ordner backups neben der Datenbank."""
+    while True:
+        try:
+            keep = max(2, int(os.environ.get("OR_KEEP_BACKUPS", "5")))
+            d = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "backups")
+            files = sorted((f for f in (os.listdir(d) if os.path.isdir(d) else []) if re.fullmatch(r"app-\d{8}-\d{6}-[\w-]+\.db", f)),
+                           key=lambda f: os.path.getmtime(os.path.join(d, f)), reverse=True)
+            freed = 0
+            for f in files[keep:]:
+                fp = os.path.join(d, f); size = os.path.getsize(fp)
+                try: os.remove(fp); freed += size; print("Sicherung entfernt:", f, flush=True)
+                except OSError as e: print("Sicherung nicht entfernbar:", f, e, flush=True)
+            if freed: print(f"Sicherungen aufgeräumt: {freed // 1048576} MB frei, {min(keep, len(files))} behalten.", flush=True)
+        except Exception as e:
+            print("Aufräumen der Sicherungen fehlgeschlagen:", e, flush=True)
+        time.sleep(86400)
+
 def main():
     global DB_PATH
     ap = argparse.ArgumentParser()
@@ -5339,6 +5358,7 @@ def main():
     if a.cmd == "serve":
         print(f"Offenes Recht läuft auf http://{a.host}:{a.port}  (DB {DB_PATH})", flush=True)
         threading.Thread(target=debates_warmer, daemon=True).start()
+        threading.Thread(target=prune_backups, daemon=True).start()
         if os.environ.get("OR_NO_RIS") != "1":
             threading.Thread(target=ris_background, daemon=True).start()
             threading.Thread(target=scheduler, daemon=True).start()
