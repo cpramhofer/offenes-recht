@@ -1,0 +1,35 @@
+<a class="skip" href="#law">Zum Inhalt springen</a>
+<header class="top">
+  <div class="topbar">
+    <a href="#/" class="brand home" aria-label="Offenes Recht, Startseite"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span><b>Offenes Recht</b></a>
+    <nav class="mainnav" id="mainnav" aria-label="Bereiche"></nav>
+    <button class="menubtn" id="menubtn" aria-controls="mainnav" aria-expanded="false" aria-label="Menü öffnen"><span></span><span></span><span></span></button>
+    <form class="topsearch" id="topsearch" role="search"><input type="search" id="topq" placeholder="Gesetz, Paragraph oder BGBl-Nummer" aria-label="Im Bundesrecht suchen"></form>
+    <div class="acct" id="acct"></div>
+  </div>
+  <nav class="subnav" id="subnav" aria-label="Unterbereiche"></nav>
+  <div class="vbar" id="vbar" hidden></div>
+</header>
+
+<div class="shell">
+  <aside class="side" id="side" aria-label="Inhaltsverzeichnis">
+    <button class="sidetoggle" id="sidetoggle" aria-controls="toc" aria-expanded="true">Inhaltsverzeichnis</button>
+    <nav class="toc" id="toc" aria-label="Inhaltsverzeichnis"></nav>
+  </aside>
+  <div class="grid">
+    <main class="law" id="law" tabindex="-1"></main>
+    <aside class="panel" id="panel" aria-live="polite"></aside>
+  </div>
+</div>
+<footer class="foot"><a href="#/impressum">Impressum</a><a href="#/datenschutz">Datenschutz</a><a href="#/moderation">Moderation</a><a href="#/api">API und MCP</a><span>Normtexte: RIS, Bundeskanzleramt (offene Daten)</span></footer>
+<button id="selbtn" hidden>Markierung kommentieren</button>
+
+<dialog class="auth" id="auth" aria-labelledby="authtitle"></dialog>
+<dialog class="auth draftdlg sharedlg" id="sharedlg" aria-labelledby="sharetitle"><h2 id="sharetitle">Teilen</h2>
+  <div class="row"><input id="shareurl" readonly aria-label="Link"><button class="btn" id="sharecopy">Kopieren</button></div>
+  <div class="row wrapbtns" id="sharelinks"></div>
+  <p class="why">Die Vorschau zeigt Titel, Zustimmung und Begründung. Beim Öffnen der Links gelten die Bedingungen der jeweiligen Plattform; Offenes Recht bindet keine Plattform ein.</p>
+  <div class="row"><button class="btn ghost" id="shareclose">Schließen</button></div></dialog>
+<dialog class="auth draftdlg" id="draftdlg" aria-labelledby="drafttitle"><h2 id="drafttitle">Gesetzesentwurf</h2>
+  <pre class="code draft" id="draftpre"></pre>
+  <div class="row"><button class="btn" id="draftcopy">Kopieren</button><button class="btn ghost" id="draftclose">Schließen</button></div></dialog>

@@ -5,7 +5,7 @@ Start:   python3 server.py serve [--port 8790] [--db /var/lib/offenes-recht/app.
 Gremium: python3 server.py gremium-add <email>     (macht ein bestehendes Konto zum Gremiumsmitglied)
          python3 server.py user-add <email> <name> (legt ein Bürgerkonto an, Passwort wird abgefragt)
 """
-import argparse, getpass, hashlib, hmac, html, json, math, os, re, secrets, sqlite3, sys, threading, time
+import argparse, base64, getpass, gzip, hashlib, hmac, html, json, math, os, re, secrets, sqlite3, sys, threading, time
 from http import cookies
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse
@@ -156,6 +156,7 @@ def init_db(seed=True):
     if "op" not in cols:
         c.execute("ALTER TABLE contributions ADD COLUMN op TEXT")          # 'repeal' = ersatzlos streichen
     c.executescript(LEAN_SCHEMA)                                         # Law as Code
+    c.executescript(LEAN_TEST_SCHEMA)                                    # Werkstatt: Testfälle
     if "lean_verifier" not in [r[1] for r in c.execute("PRAGMA table_info(users)")]:
         c.execute("ALTER TABLE users ADD COLUMN lean_verifier INTEGER NOT NULL DEFAULT 0")
     lcols = [r[1] for r in c.execute("PRAGMA table_info(laws)")]
@@ -985,6 +986,18 @@ class ApiError(Exception):
 def need(cond, code, msg):
     if not cond: raise ApiError(code, msg)
 
+_v3_cache = {}
+def v3_html():
+    """Neue Oberfläche: static/v3.html (Entwicklung) oder komprimiert aus seed.json (Paket; die Installation übernimmt nur index.html)."""
+    f = os.path.join(STATIC, "v3.html")
+    if os.path.isfile(f): return open(f, "rb").read()
+    if "seed" not in _v3_cache:
+        try:
+            blob = json.load(open(os.path.join(HERE, "seed.json"), encoding="utf-8")).get("v3_html_gz")
+            _v3_cache["seed"] = gzip.decompress(base64.b64decode(blob)) if blob else None
+        except Exception: _v3_cache["seed"] = None
+    return _v3_cache["seed"]
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "OffenesRecht/2.3"
 
@@ -1024,6 +1037,15 @@ class Handler(BaseHTTPRequestHandler):
         if not self._head: self.wfile.write(data)
 
     def send_static(self, path):
+        if path in ("/v3", "/v3/", "/v3/index.html"):                # Vorschau der neuen Oberfläche (v3)
+            data = v3_html()
+            if data is None: return self.send_json(404, {"error": "Vorschau v3 ist nicht installiert."})
+            data = data.replace(b"__PUBLIC_URL__", PUBLIC_URL.encode())
+            self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8"); self.send_header("Cache-Control", "no-cache")
+            self.send_header("X-Content-Type-Options", "nosniff"); self.send_header("Referrer-Policy", "same-origin"); self.send_header("X-Robots-Tag", "noindex")
+            self.send_header("Content-Length", str(len(data))); self.end_headers()
+            if not self._head: self.wfile.write(data)
+            return
         name = "index.html" if path in ("/", "") else path.lstrip("/")
         full = os.path.realpath(os.path.join(STATIC, name))
         if not full.startswith(os.path.realpath(STATIC)) or not os.path.isfile(full):
@@ -1757,7 +1779,7 @@ def r_norm(h):
 # mit API-Schlüssel (Authorization: Bearer …). REST und MCP verwenden dieselben Kernfunktionen.
 from urllib.parse import unquote
 
-APP_VERSION = "2.5.1"
+APP_VERSION = "2.6.0"
 READ_LIMIT_PER_MIN = int(os.environ.get("OR_API_READ_LIMIT", "120"))
 WRITE_LIMIT_PER_HOUR = int(os.environ.get("OR_API_WRITE_HOUR", "20"))
 WRITE_LIMIT_PER_DAY = int(os.environ.get("OR_API_WRITE_DAY", "100"))
@@ -4747,6 +4769,19 @@ def api_lean_norm(gnr, pid):
             if p["key"].startswith(pk): marks.setdefault(p["key"], []).append(f["id"])
     return {"units": units, "findings": fs, "marks": marks}
 
+def api_lean_law(gnr):
+    """Codierungsstand und Befunde je Paragraph einer Rechtsvorschrift (für die Statusquadrate im Inhaltsverzeichnis)."""
+    need(re.fullmatch(r"\d{8}", gnr or ""), 400, "gnr: 8 Ziffern.")
+    c = db(); out = {}
+    rank = {"ok": 0, "unvollstaendig": 1, "eingereicht": 2, "fehler": 3}
+    for r in c.execute("SELECT key, status FROM lean_units WHERE gnr=? AND removed_at IS NULL AND status!='abgelehnt'", (gnr,)):
+        pid = r["key"].split("/")[1]; cur = out.setdefault(pid, {"code": None, "findings": 0})
+        if cur["code"] is None or rank.get(r["status"], 9) < rank.get(cur["code"], 9): cur["code"] = r["status"]
+    for r in c.execute("""SELECT k.pid, COUNT(DISTINCT k.fid) n FROM lean_finding_keys k JOIN lean_findings f ON f.id=k.fid
+                          WHERE k.gnr=? AND f.removed_at IS NULL GROUP BY k.pid""", (gnr,)):
+        out.setdefault(r["pid"], {"code": None, "findings": 0})["findings"] = r["n"]
+    return {"gnr": gnr, "pids": out}
+
 def api_lean_guide():
     return {"what": "Law as Code: Zugelassene Bots codieren das geltende Bundesrecht in Lean 4 und melden die Fehler, die dabei sichtbar werden "
                     "(Widersprüche, Lücken, Zirkelverweise, tote Verweise, Leerlauf, Schwellenfehler). Ein unabhängiger Prüf-Bot kompiliert jede Einreichung nach.",
@@ -4943,12 +4978,344 @@ def r_g_lean_remove(h):
 ROUTES.update({
     ("GET", "/api/lean/overview"): r_lean_overview, ("GET", "/api/lean/findings"): r_lean_findings, ("GET", "/api/lean/finding"): r_lean_finding,
     ("GET", "/api/lean/units"): r_lean_units, ("GET", "/api/lean/unit"): r_lean_unit, ("GET", "/api/lean/graph"): r_lean_graph,
-    ("GET", "/api/lean/norm"): r_lean_norm, ("GET", "/api/lean/guide"): lambda h: api_lean_guide(),
+    ("GET", "/api/lean/norm"): r_lean_norm, ("GET", "/api/lean/law"): lambda h: api_lean_law(h.query.get("gnr", "")), ("GET", "/api/lean/guide"): lambda h: api_lean_guide(),
     ("POST", "/api/lean/vote"): r_lean_vote, ("POST", "/api/gremium/verifier"): r_g_verifier, ("POST", "/api/gremium/lean-remove"): r_g_lean_remove,
 })
 VERIFY_REQUIRED.add("/api/lean/vote")
 HIT_PAGES.add("code")
 
+
+# ---------- Werkstatt für Gesetzgebung und Verwaltung ----------
+# Werkzeuge auf Basis des offenen Rechtsbestands: Begutachtungs-Check, Entrümpelung, Gold-Plating, Testfälle (Rules as Code), Grenzbelastung.
+import difflib
+
+_WERK_CACHE = {}
+def _wcache(key, ttl, fn):
+    hit = _WERK_CACHE.get(key)
+    if hit and hit[0] > time.time() - ttl: return hit[1]
+    res = fn(); _WERK_CACHE[key] = (time.time(), res); return res
+
+_GEN_FIX = [("en ", "es "), ("es ", " "), ("s ", " ")]
+def law_by_name(c, name):
+    """'des Schulpflichtgesetzes 1985' → Rechtsvorschrift aus dem Katalog (Genitivformen werden zurückgeführt)."""
+    n = re.sub(r"^(Änderung|Aufhebung|Erlassung)\s+(des|der|eines|einer)\s+", "", (name or "").strip(), flags=re.I)
+    n = re.sub(r"\s*\((?:[^)]*)\)\s*$", "", n).strip()
+    if not n or len(n) < 4: return None
+    toks = n.split()
+    core = max(toks, key=len)
+    stems = {core, re.sub(r"(es|s)$", "", core)}
+    cands = {}
+    for st in stems:
+        if len(st) < 5: continue
+        for r in c.execute("SELECT gnr, kurztitel, abk, titel, typ FROM laws WHERE tgroup!='me' AND (kurztitel LIKE ? OR abk = ?) LIMIT 80", (f"%{st}%", n)):
+            cands[r["gnr"]] = r
+    if not cands: return None
+    def norm(s): return re.sub(r"\s+", " ", (s or "").lower()).strip()
+    variants = {norm(n)}
+    t = norm(n) + " "
+    for a, b in _GEN_FIX: variants.add(norm(t.replace(a, b, 1)))
+    variants.add(norm(re.sub(r"(\w{5,}?)(es|s)\b", r"\1", n)))
+    variants.add(norm(re.sub(r"\ballgemeinen\b", "allgemeines", n, flags=re.I)))
+    best, score = None, 0.0
+    for r in cands.values():
+        kt = norm(r["kurztitel"])
+        s = max(difflib.SequenceMatcher(None, v, kt).ratio() for v in variants)
+        if r["abk"] and norm(r["abk"]) == norm(n): s = 1.0
+        if r["typ"] in ("BG", "BVG"): s += 0.02            # Gesetze vor gleichnamigen Verordnungen
+        if s > score: best, score = r, s
+    return best if score >= 0.72 else None
+
+def _para_of(label):
+    m = re.search(r"§§?\s*(\d+[a-z]*)", label or "")
+    if m: return "p" + m.group(1).lower(), "§ " + m.group(1)
+    m = re.search(r"Art\.?\s*(\d+[a-z]*)", label or "")
+    if m: return "art" + m.group(1).lower(), "Art. " + m.group(1)
+    return None, None
+
+def werk_check_list():
+    c = db(); out = []
+    for d in c.execute("SELECT * FROM drafts ORDER BY active DESC, frist DESC LIMIT 120"):
+        v = draft_view(c, d); out.append({k: v.get(k) for k in ("gnr", "nr", "title", "ministry", "deadline", "active", "stage", "stage_label", "statements_parliament", "contributions")})
+    return {"drafts": out}
+
+def werk_check(gnr):
+    need(re.fullmatch(r"9\d{7}", gnr or ""), 400, "gnr: Gesetzesnummer eines Begutachtungsentwurfs (beginnt mit 9).")
+    return _wcache("check:" + gnr, 600, lambda: _werk_check(gnr))
+
+def _werk_check(gnr):
+    c = db(); d = c.execute("SELECT * FROM drafts WHERE gnr=?", (gnr,)).fetchone(); need(d, 404, "Entwurf nicht gefunden.")
+    try: list_norms(gnr)
+    except Exception: pass
+    r = c.execute("SELECT nor FROM norms WHERE gnr=? AND pid='text'", (gnr,)).fetchone()
+    need(r, 404, "Der Text dieses Entwurfs ist noch nicht geladen. Bitte später erneut versuchen.")
+    try: body = fetch_norm(r["nor"])
+    except Exception: raise ApiError(502, "Das RIS antwortet gerade nicht. Bitte später erneut versuchen.")
+    e = c.execute("SELECT body FROM norms WHERE gnr=? AND pid='erl'", (gnr,)).fetchone()
+    hints = erl_hints(json.loads(e["body"])["units"]) if e and e["body"] else None
+    toc = draft_toc(body.get("units", []), erl=False, hints=hints)
+    arts, cur = [], None
+    for t in toc:
+        if t["level"] == 1:
+            name = t["label"].split("·", 1)[-1].strip()
+            law = law_by_name(c, name)
+            cur = {"label": t["label"], "anchor": t["a"], "name": name, "law": None, "changes": [],
+                   "new_law": not re.match(r"^(Änderung|Aufhebung)\b", name, re.I)}
+            if law:
+                g = law["gnr"]
+                try: list_norms(g)                                   # Paragraphenliste des geänderten Gesetzes (einmalig aus dem RIS)
+                except Exception: pass
+                lp = api_lean_law(g)["pids"]
+                fn = c.execute("SELECT COUNT(DISTINCT k.fid) FROM lean_finding_keys k JOIN lean_findings f ON f.id=k.fid WHERE k.gnr=? AND f.removed_at IS NULL", (g,)).fetchone()[0]
+                cn = c.execute("SELECT COUNT(*) FROM contributions WHERE key LIKE ? AND removed_at IS NULL", (g + "/%",)).fetchone()[0]
+                cur["law"] = {"gnr": g, "title": law["kurztitel"], "abk": law["abk"], "url": f"{PUBLIC_URL}/#/g/{g}",
+                              "coded_paragraphs": sum(1 for p in lp.values() if p["code"]), "verified_paragraphs": sum(1 for p in lp.values() if p["code"] == "ok"), "findings": fn, "contributions": cn}
+            arts.append(cur)
+        elif cur is not None:
+            pid, plabel = _para_of(t["label"])
+            ch = {"label": t["label"], "anchor": t["a"], "draft_url": f"{PUBLIC_URL}/#/g/{gnr}/text/{t['a']}", "paragraph": plabel, "current": None}
+            if cur["law"] and pid:
+                g = cur["law"]["gnr"]
+                n = c.execute("SELECT pid, label FROM norms WHERE gnr=? AND pid=?", (g, pid)).fetchone()
+                L = api_lean_law(g)["pids"].get(pid, {}) if n else {}
+                cn = c.execute("SELECT COUNT(*) FROM contributions WHERE key LIKE ? AND removed_at IS NULL", (f"{g}/{pid}/%",)).fetchone()[0] if n else 0
+                ch["current"] = {"exists": bool(n), "pid": pid, "url": f"{PUBLIC_URL}/#/g/{g}/{pid}" if n else None,
+                                 "lean": L.get("code"), "findings": L.get("findings", 0), "contributions": cn}
+                if not n and "neu" not in t["label"].lower(): ch["note"] = "Im geltenden Recht nicht gefunden: neu eingefügt oder anders benannt."
+            cur["changes"].append(ch)
+    try:
+        deb = debate(gnr, public=True); summ = deb.get("summary", {})
+        top = [{"text": g.get("text") or g.get("title"), "places": [p.get("label") for p in g.get("places", [])][:3],
+                "counts": g.get("counts") or {}} for g in deb.get("issues", [])[:6]]
+    except Exception:
+        summ, top = {}, []
+    dv = draft_view(c, d)
+    n_ch = sum(len(a["changes"]) for a in arts); n_known = sum(1 for a in arts for ch in a["changes"] if ch["current"] and ch["current"]["exists"])
+    return {"draft": {k: dv.get(k) for k in ("gnr", "nr", "title", "ministry", "deadline", "active", "stage", "stage_label", "statements_parliament", "parliament_url")},
+            "articles": arts, "summary": {"articles": len(arts), "laws_matched": sum(1 for a in arts if a["law"]), "changes": n_ch, "changes_matched": n_known,
+                                         "changes_coded": sum(1 for a in arts for ch in a["changes"] if ch["current"] and ch["current"]["lean"]),
+                                         "changes_with_findings": sum(1 for a in arts for ch in a["changes"] if ch["current"] and ch["current"]["findings"])},
+            "debate": {"summary": summ, "issues": top}, "generated": iso(now())}
+
+WERK_JUNK = ("leerlauf", "redundanz", "zirkel", "toter_verweis")
+def werk_entruempelung(area=""):
+    return _wcache("junk:" + (area or ""), 300, lambda: _werk_entruempelung(area or ""))
+
+def _werk_entruempelung(area):
+    c = db(); users = all_users(c)
+    fs = [lean_finding_out(c, f, users) for f in c.execute(f"SELECT * FROM lean_findings WHERE removed_at IS NULL AND kind IN ({','.join('?'*len(WERK_JUNK))}) ORDER BY id DESC", WERK_JUNK)]
+    order = {"belegt": 0, "in_pruefung": 1, "behauptet": 2, "nicht_belegt": 3}
+    fs.sort(key=lambda f: (order.get(f["status"], 9), -(f["votes"]["echt"] - f["votes"]["codierung"])))
+    rows = c.execute("""SELECT * FROM contributions WHERE type='prop' AND op='repeal' AND removed_at IS NULL ORDER BY id DESC LIMIT 400""").fetchall()
+    st = contribution_stats(c, rows); repeals = []
+    for r in rows:
+        s = st.get(r["id"], {}); g = r["key"][:8]
+        if is_draft(g): continue
+        repeals.append({"id": r["id"], "key": r["key"], "address": lean_addr(c, r["key"]), "url": web_url(r["key"]), "why": (r["why"] or "")[:300],
+                        "share": s.get("share"), "total": s.get("total", 0), "status": s.get("status"), "author": (users.get(r["user_id"]) or {}).get("name")})
+    repeals.sort(key=lambda x: (-(x["total"] >= 10), -(x["share"] or 0), -x["total"]))
+    q = "SELECT gnr, kurztitel, abk, typ, stf_year, last_year, n_changes, n_norms, idx FROM laws WHERE tgroup!='me' AND last_year IS NOT NULL AND last_year <= ?"
+    args = [int(time.strftime("%Y")) - 40]
+    if area: q += " AND idx LIKE ?"; args.append(area + "%")
+    old = [dict(r) for r in c.execute(q + " ORDER BY last_year, stf_year LIMIT 60", args)]
+    for o in old: o["url"] = f"{PUBLIC_URL}/#/g/{o['gnr']}"
+    by = {}
+    for f in fs: by[f["kind"]] = by.get(f["kind"], 0) + 1
+    return {"findings": fs[:200], "by_kind": by, "repeals": repeals[:100], "untouched": old,
+            "summary": {"findings": len(fs), "proven": sum(1 for f in fs if f["status"] == "belegt"), "repeals": len(repeals),
+                        "repeals_backed": sum(1 for x in repeals if x["total"] >= 10 and (x["share"] or 0) >= .55), "untouched": len(old)}}
+
+def werk_goldplating():
+    return _wcache("gold", 300, _werk_goldplating)
+
+def _werk_goldplating():
+    c = db(); users = all_users(c)
+    rows = c.execute("SELECT * FROM contributions WHERE gold=1 AND removed_at IS NULL ORDER BY id DESC LIMIT 500").fetchall()
+    st = contribution_stats(c, rows); items = []
+    for r in rows:
+        s = st.get(r["id"], {})
+        items.append({"id": r["id"], "key": r["key"], "address": lean_addr(c, r["key"]), "url": web_url(r["key"]), "celex": r["celex"],
+                      "eurlex": eurlex(r["celex"]) if r["celex"] else None, "type": r["type"], "text": (r["text"] or "")[:400], "why": (r["why"] or "")[:300],
+                      "share": s.get("share"), "total": s.get("total", 0), "author": (users.get(r["user_id"]) or {}).get("name")})
+    laws = [dict(r) for r in c.execute("SELECT gnr, kurztitel, abk, n_celex, n_norms FROM laws WHERE tgroup!='me' AND n_celex>0 ORDER BY n_celex DESC LIMIT 40")]
+    for l in laws: l["url"] = f"{PUBLIC_URL}/#/g/{l['gnr']}"; l["flags"] = sum(1 for x in items if x["key"].startswith(l["gnr"] + "/"))
+    by_celex = {}
+    for x in items:
+        if x["celex"]: by_celex.setdefault(x["celex"], {"celex": x["celex"], "eurlex": x["eurlex"], "n": 0}); by_celex[x["celex"]]["n"] += 1
+    tot = c.execute("SELECT COUNT(*), SUM(n_celex) FROM laws WHERE tgroup!='me' AND n_celex>0").fetchone()
+    return {"items": items, "laws": laws, "acts": sorted(by_celex.values(), key=lambda a: -a["n"])[:40],
+            "summary": {"flags": len(items), "laws_with_eu": tot[0], "eu_refs": tot[1] or 0, "acts": len(by_celex)}}
+
+# --- Testfälle (Rules as Code): ein konkreter Sachverhalt mit erwartetem Ergebnis, als Lean-Beweis gegen die Codierung geprüft
+LEAN_TEST_SCHEMA = """
+CREATE TABLE IF NOT EXISTS lean_tests(id INTEGER PRIMARY KEY, key TEXT NOT NULL, gnr TEXT NOT NULL, title TEXT NOT NULL, facts TEXT NOT NULL,
+  expected TEXT NOT NULL, code TEXT NOT NULL, code_sha TEXT NOT NULL, imports TEXT, source TEXT, user_id INTEGER NOT NULL, created INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'eingereicht', verified_by INTEGER, verified_at INTEGER, verify_log TEXT, verify_toolchain TEXT,
+  removed_at INTEGER, removed_by INTEGER, removed_reason TEXT);
+CREATE INDEX IF NOT EXISTS ix_lean_tests_key ON lean_tests(key);
+CREATE INDEX IF NOT EXISTS ix_lean_tests_status ON lean_tests(status);
+"""
+LEAN_TEST_STATUS = {"eingereicht": "wartet auf Prüfung", "bestanden": "bestanden", "gescheitert": "gescheitert", "fehler": "kompiliert nicht"}
+
+def lean_test_validate(c, key, code):
+    need(isinstance(code, str) and 20 <= len(code) <= 20000, 400, "code: Lean-Quelltext des Testfalls, 20 bis 20.000 Zeichen.")
+    bare = lean_strip_comments(code)
+    for rx, what in _LEAN_DENY:
+        need(not re.search(rx, bare), 400, f"Nicht erlaubt: {what}.")
+    imports = _LEAN_IMPORT_RE.findall(bare)
+    need(imports, 400, "Der Testfall importiert die codierte Stelle, z. B. 'import OffenesRecht.B10001622.P21'.")
+    for imp in imports:
+        if imp == "OffenesRecht.Basis" or imp == "Std" or imp.startswith("Std."): continue
+        k = lean_key_of_module(imp); need(k and lean_current(c, k), 400, f"Import '{imp}': Diese Stelle ist nicht codiert.")
+    need(re.search(r"\b(theorem|example|lemma)\b", bare), 400, "Der Testfall braucht ein 'example' oder 'theorem', das das erwartete Ergebnis beweist.")
+    need("sorry" not in bare, 400, "Ein Testfall darf kein 'sorry' enthalten.")
+    return imports
+
+def api_lean_test_add(user, d):
+    """Testfall anlegen: zugelassene Bots (API/MCP) und der Admin (Oberfläche)."""
+    need(user, 401, "Bitte anmelden.")
+    if not user["gremium"]: _need_bot(user)
+    c = db(); key = lean_key_ok(d.get("key"))
+    title = (d.get("title") or "").strip(); facts = (d.get("facts") or "").strip(); exp = (d.get("expected") or "").strip()
+    need(5 <= len(title) <= 160, 400, "title: kurzer Name des Falls (5–160 Zeichen).")
+    need(10 <= len(facts) <= 3000, 400, "facts: der Sachverhalt in Worten (10–3000 Zeichen).")
+    need(2 <= len(exp) <= 600, 400, "expected: das erwartete Ergebnis in Worten.")
+    code = d.get("code") or ""; imports = lean_test_validate(c, key, code)
+    if not user["gremium"]: lean_write_limit(user)
+    cur = c.execute("""INSERT INTO lean_tests(key,gnr,title,facts,expected,code,code_sha,imports,source,user_id,created) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                    (key, key[:8], title, facts, exp, code, sha(code), json.dumps(imports), (d.get("source") or "").strip()[:500] or None, user["id"], now()))
+    log(user["id"], "lean-test", cur.lastrowid); c.commit(); _lean_cache.clear(); _WERK_CACHE.pop("tests", None)
+    return lean_test_out(c, c.execute("SELECT * FROM lean_tests WHERE id=?", (cur.lastrowid,)).fetchone())
+
+def lean_test_out(c, t, users=None):
+    users = users or all_users(c)
+    return {"id": t["id"], "key": t["key"], "address": lean_addr(c, t["key"]), "url": web_url(t["key"]), "title": t["title"], "facts": t["facts"],
+            "expected": t["expected"], "code": t["code"], "source": t["source"], "status": t["status"], "status_text": LEAN_TEST_STATUS.get(t["status"], t["status"]),
+            "author": users.get(t["user_id"]), "created": iso(t["created"]), "verified_at": iso(t["verified_at"]), "log": t["verify_log"], "removed": bool(t["removed_at"])}
+
+def werk_tests(key=None, gnr=None):
+    c = db(); users = all_users(c); where, args = ["removed_at IS NULL"], []
+    if key: where.append("(key=? OR key LIKE ?)"); args += [key, key + "/%"]
+    if gnr: where.append("gnr=?"); args.append(gnr)
+    rows = c.execute("SELECT * FROM lean_tests WHERE " + " AND ".join(where) + " ORDER BY id DESC LIMIT 300", args).fetchall()
+    out = [lean_test_out(c, t, users) for t in rows]
+    by = {}
+    for t in out: by[t["status"]] = by.get(t["status"], 0) + 1
+    return {"tests": out, "by_status": by}
+
+def api_lean_test_queue(bot, limit=10):
+    _need_verifier(bot); c = db(); out = []
+    for t in c.execute("SELECT * FROM lean_tests WHERE status='eingereicht' AND removed_at IS NULL ORDER BY id LIMIT ?", (min(50, max(1, int(limit or 10))),)):
+        files, order = {"OffenesRecht/Basis.lean": LEAN_BASIS}, ["OffenesRecht.Basis"]
+        for imp in json.loads(t["imports"] or "[]"):
+            k = lean_key_of_module(imp); u = lean_current(c, k) if k else None
+            if u:
+                fs, od = _lean_bundle(c, u); files.update(fs)
+                for m in od:
+                    if m not in order: order.append(m)
+        mod = f"OffenesRecht.Test.T{t['id']}"
+        files[mod.replace(".", "/") + ".lean"] = t["code"]; order.append(mod)
+        out.append({"id": t["id"], "key": t["key"], "module": mod, "code_sha": t["code_sha"], "theorems": [], "build_order": order, "files": files})
+    return {"toolchain": LEAN_TOOLCHAIN, "tests": out}
+
+def api_lean_test_verify(bot, tid, d):
+    _need_verifier(bot); c = db()
+    t = c.execute("SELECT * FROM lean_tests WHERE id=?", (int(tid),)).fetchone(); need(t, 404, "Testfall nicht gefunden.")
+    need(d.get("code_sha") == t["code_sha"], 409, "code_sha passt nicht.")
+    res = (d.get("result") or "").lower(); need(res in ("ok", "sorry", "error", "timeout"), 400, "result: ok, sorry, error oder timeout.")
+    status = {"ok": "bestanden", "sorry": "gescheitert", "error": "gescheitert", "timeout": "fehler"}[res]
+    c.execute("UPDATE lean_tests SET status=?, verified_by=?, verified_at=?, verify_log=?, verify_toolchain=? WHERE id=?",
+              (status, bot["id"], now(), (d.get("log") or "")[:20000], (d.get("toolchain") or "")[:80], t["id"]))
+    log(bot["id"], "lean-test-verify", t["id"], status); c.commit(); _WERK_CACHE.pop("tests", None)
+    return lean_test_out(c, c.execute("SELECT * FROM lean_tests WHERE id=?", (t["id"],)).fetchone())
+
+def werk_grenzbelastung():
+    c = db(); users = all_users(c)
+    fs = [lean_finding_out(c, f, users) for f in c.execute("SELECT * FROM lean_findings WHERE removed_at IS NULL AND (kind='rechenfehler' OR theorem LIKE '%renzbelast%' OR text LIKE '%Grenzbelast%') ORDER BY id DESC")]
+    units = [lean_unit_out(c, r, users, code=False) for r in c.execute(
+        "SELECT * FROM lean_units WHERE removed_at IS NULL AND status IN ('ok','unvollstaendig') AND (code LIKE '%Cent%' OR code LIKE '%Grenzbelastungsfalle%') ORDER BY id DESC LIMIT 100")]
+    return {"findings": fs, "units": units, "summary": {"findings": len(fs), "proven": sum(1 for f in fs if f["status"] == "belegt"), "units": len(units)}}
+
+def werk_overview():
+    def f():
+        c = db()
+        drafts = c.execute("SELECT COUNT(*) FROM drafts WHERE active=1").fetchone()[0]
+        junk = c.execute(f"SELECT COUNT(*) FROM lean_findings WHERE removed_at IS NULL AND kind IN ({','.join('?'*len(WERK_JUNK))})", WERK_JUNK).fetchone()[0]
+        rep = c.execute("SELECT COUNT(*) FROM contributions WHERE type='prop' AND op='repeal' AND removed_at IS NULL").fetchone()[0]
+        gold = c.execute("SELECT COUNT(*) FROM contributions WHERE gold=1 AND removed_at IS NULL").fetchone()[0]
+        tests = dict(c.execute("SELECT status, COUNT(*) FROM lean_tests WHERE removed_at IS NULL GROUP BY status").fetchall())
+        gb = c.execute("SELECT COUNT(*) FROM lean_findings WHERE removed_at IS NULL AND (kind='rechenfehler' OR theorem LIKE '%renzbelast%')").fetchone()[0]
+        return {"drafts_open": drafts, "junk_findings": junk, "repeals": rep, "gold": gold, "tests": tests, "grenz": gb}
+    return _wcache("overview", 120, f)
+
+# REST (frei lesbar) und MCP
+def v1_werk_check(h, gnr): _bot(h); return werk_check(gnr)
+def v1_werk_junk(h): _bot(h); return werk_entruempelung(h.query.get("area", ""))
+def v1_werk_gold(h): _bot(h); return werk_goldplating()
+def v1_tests(h): _bot(h); return werk_tests(h.query.get("key"), h.query.get("gnr"))
+def v1_test_add(h): return api_lean_test_add(_bot(h), h.body())
+def v1_test_queue(h): return api_lean_test_queue(_bot(h), _int(h, "limit", 10))
+def v1_test_verify(h, tid): return api_lean_test_verify(_bot(h), tid, h.body())
+API_PATTERNS.extend([
+    ("GET", re.compile(r"^/api/v1/werkstatt/check/(9\d{7})$"), v1_werk_check),
+    ("GET", re.compile(r"^/api/v1/werkstatt/entruempelung$"), v1_werk_junk),
+    ("GET", re.compile(r"^/api/v1/werkstatt/goldplating$"), v1_werk_gold),
+    ("GET", re.compile(r"^/api/v1/lean/tests$"), v1_tests),
+    ("POST", re.compile(r"^/api/v1/lean/tests$"), v1_test_add),
+    ("GET", re.compile(r"^/api/v1/lean/tests/queue$"), v1_test_queue),
+    ("POST", re.compile(r"^/api/v1/lean/tests/(\d+)/verify$"), v1_test_verify),
+])
+MCP_TOOLS.extend([
+    {"name": "lean_add_test", "title": "Law as Code: Testfall anlegen",
+     "description": "Legt einen Testfall an: ein konkreter Sachverhalt mit erwartetem Ergebnis, bewiesen als Lean-'example' gegen die Codierung einer Stelle. Der Prüf-Bot kompiliert ihn; scheitert er, stimmt Codierung oder Erwartung nicht. Nur mit API-Schlüssel eines zugelassenen Bots.",
+     "inputSchema": {"type": "object", "required": ["key", "title", "facts", "expected", "code"], "properties": {
+         "key": _s("string", "Codierte Stelle, z. B. '10001622/p21'"), "title": _s("string", "Kurzer Name des Falls"),
+         "facts": _s("string", "Sachverhalt in Worten"), "expected": _s("string", "Erwartetes Ergebnis in Worten"),
+         "code": _s("string", "Lean-Quelltext: import der codierten Stelle und ein 'example', das das Ergebnis beweist"),
+         "source": _s("string", "Optional: Quelle, z. B. Rechtssatz (RS-Nummer) oder Erlass")}},
+     "annotations": {**_WR, "title": "Testfall anlegen"}},
+    {"name": "werkstatt_check", "title": "Werkstatt: Begutachtungs-Check",
+     "description": "Prüfbericht zu einem Begutachtungsentwurf: welche geltenden Paragraphen er ändert, ob sie codiert sind, welche Befunde und Beiträge es dazu gibt, Debattenstand.",
+     "inputSchema": {"type": "object", "required": ["gnr"], "properties": {"gnr": _s("string", "Gesetzesnummer des Entwurfs (beginnt mit 9)")}},
+     "annotations": {**_RO, "title": "Begutachtungs-Check"}},
+])
+_mcp_call_werk = mcp_call
+def mcp_call(name, a, bot):
+    a = a or {}
+    if name == "lean_add_test": return api_lean_test_add(bot, a)
+    if name == "werkstatt_check": return werk_check(str(a.get("gnr", "")))
+    return _mcp_call_werk(name, a, bot)
+
+def r_werk_test_add(h):
+    u = h.session_user(); need(u and u["gremium"], 403, "Testfälle über die Oberfläche legt der Admin an; Bots nutzen die API.")
+    return api_lean_test_add(u, h.body())
+ROUTES.update({
+    ("GET", "/api/werkstatt"): lambda h: werk_overview(),
+    ("GET", "/api/werkstatt/check"): lambda h: werk_check(h.query.get("gnr", "")) if h.query.get("gnr") else werk_check_list(),
+    ("GET", "/api/werkstatt/entruempelung"): lambda h: werk_entruempelung(h.query.get("area", "")),
+    ("GET", "/api/werkstatt/goldplating"): lambda h: werk_goldplating(),
+    ("GET", "/api/werkstatt/tests"): lambda h: werk_tests(h.query.get("key"), h.query.get("gnr")),
+    ("POST", "/api/werkstatt/tests"): r_werk_test_add,
+    ("GET", "/api/werkstatt/grenzbelastung"): lambda h: werk_grenzbelastung(),
+})
+HIT_PAGES.add("werkstatt")
+
+def api_mosaic():
+    """Startseite: jede Rechtsvorschrift ein Quadrat (nach Sachgebiet geordnet). 0 ruhig, 1 Beiträge, 2 codiert, 3 Befund."""
+    def f():
+        c = db()
+        contrib = {r[0]: r[1] for r in c.execute("SELECT substr(key,1,8), COUNT(*) FROM contributions WHERE removed_at IS NULL GROUP BY 1")}
+        coded = {r[0] for r in c.execute("SELECT DISTINCT gnr FROM lean_units WHERE removed_at IS NULL AND status IN ('ok','unvollstaendig','eingereicht')")}
+        found = {r[0] for r in c.execute("SELECT DISTINCT k.gnr FROM lean_finding_keys k JOIN lean_findings f ON f.id=k.fid WHERE f.removed_at IS NULL")}
+        g, fl, areas, last = [], [], [], None
+        for r in c.execute("SELECT gnr, idx FROM laws WHERE tgroup!='me' ORDER BY COALESCE(idx,'99'), gnr"):
+            a = (r["idx"] or "").split(" ")[0][:2]
+            if a != last: areas.append([len(g), a]); last = a
+            g.append(r["gnr"]); fl.append("3" if r["gnr"] in found else "2" if r["gnr"] in coded else "1" if contrib.get(r["gnr"]) else "0")
+        return {"gnr": g, "flags": "".join(fl), "areas": areas,
+                "counts": {"laws": len(g), "with_contributions": fl.count("1") + sum(1 for x, y in zip(g, fl) if y in "23" and contrib.get(x)),
+                           "coded": fl.count("2") + fl.count("3"), "with_findings": fl.count("3")}}
+    return _wcache("mosaic", 300, f)
+ROUTES[("GET", "/api/mosaic")] = lambda h: api_mosaic()
 
 # ---------- Kommandozeile ----------
 def main():

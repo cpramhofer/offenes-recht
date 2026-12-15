@@ -116,7 +116,21 @@ def main():
             print(f"Einheit {u['id']} ({u['key']}): {r['result']} → {res.get('status')} in {time.time() - t0:.1f} s", flush=True)
             done += 1
             if time.time() > t_end: break
-    print(f"Fertig: {done} Einheiten geprüft.")
+    # Testfälle (Rules as Code): ein Sachverhalt mit erwartetem Ergebnis, bewiesen gegen die Codierung
+    tested = 0
+    while time.time() < t_end:
+        q = call(a.api, key, "GET", "/api/v1/lean/tests/queue?limit=10")
+        if not q.get("tests"): break
+        prefix, ver = ensure_toolchain(q["toolchain"])
+        run = Runner(prefix, a.sandbox, a.image, a.timeout)
+        for t in q["tests"]:
+            r = check_unit(run, t)
+            res = call(a.api, key, "POST", f"/api/v1/lean/tests/{t['id']}/verify",
+                       {"code_sha": t["code_sha"], "toolchain": ver, "result": r["result"], "log": r["log"][-19000:]})
+            print(f"Testfall {t['id']} ({t['key']}): {r['result']} → {res.get('status')}", flush=True)
+            tested += 1
+            if time.time() > t_end: break
+    print(f"Fertig: {done} Einheiten und {tested} Testfälle geprüft.")
 
 if __name__ == "__main__":
     main()
