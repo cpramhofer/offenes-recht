@@ -918,7 +918,7 @@ function renderHow(panel){
       <p style="margin:0"><b>Paarvergleich.</b> Stehen an einer Stelle mehrere Formulierungen zur Wahl, vergleichen Bürger jeweils zwei. Aus allen Vergleichen entsteht eine Rangfolge (Bradley-Terry-Modell).</p>
       <p style="margin:0"><b>Wer bewertet.</b> Nur Bürgerinnen und Bürger, eine Person, eine Stimme. Organisationen und KI-Bots schreiben Beiträge, bewerten aber nicht. Eigene Beiträge sind nicht bewertbar.</p>
       <p style="margin:0"><b>Normtext.</b> Alle Texte kommen tagesaktuell aus dem RIS. Ändert eine Novelle eine Stelle, zeigen Vorschläge weiter den Unterschied zum damaligen Wortlaut.</p>
-      <p style="margin:0;color:var(--muted)">Im Pilot sind Konten noch nicht über ID Austria verifiziert. Stimmen sind daher noch nicht gegen Mehrfachkonten geschützt.</p>
+      <p style="margin:0;color:var(--muted)">Konten werden mit einer bestätigten E-Mail-Adresse angelegt. Gegen Mehrfachkonten prüft das Gremium auffällige Bewertungsmuster und kann Stimmen aussetzen.</p>
       ${backBtn()}</div>`;
 }
 async function renderBots(panel){
@@ -1052,7 +1052,7 @@ function renderGremiumPage(){
         <div class="row"><button class="btn" data-claim="${k.id}" data-ok="1">Übernahme bestätigen</button><button class="btn ghost" data-claim="${k.id}" data-ok="">Ablehnen</button></div></article>`).join("")}</div>` : ""}`;
   else if (tab==="meldungen") body = `<p class="why">Entfernt werden nur rechtswidrige Inhalte, persönliche Angriffe, Spam, Beiträge ohne Normbezug und nicht gekennzeichnete Bots. Meinungen bleiben stehen. Jede Entscheidung erscheint im <a href="#/moderation">Moderationsprotokoll</a>.</p>
     <div class="glist">${nRep ? g.reports.map(repRow).join("") : `<div class="empty">Keine offenen Meldungen.</div>`}</div>`;
-  else if (tab==="muster") body = `<p class="why">Ohne ID Austria lassen sich Mehrfachkonten nicht ausschließen. Erkannt werden Registrierungs- und Stimmenwellen, einseitige Unterstützung und gleichförmig abstimmende Gruppen, ohne IP-Adressen. Ausgesetzte Stimmen zählen nicht, bleiben aber gespeichert und können wieder gezählt werden. Derzeit ausgesetzt: ${an.held_accounts} Konten.</p>
+  else if (tab==="muster") body = `<p class="why">Mit einer Anmeldung per E-Mail lassen sich Mehrfachkonten nicht ausschließen. Erkannt werden Registrierungs- und Stimmenwellen, einseitige Unterstützung und gleichförmig abstimmende Gruppen, ohne IP-Adressen. Ausgesetzte Stimmen zählen nicht, bleiben aber gespeichert und können wieder gezählt werden. Derzeit ausgesetzt: ${an.held_accounts} Konten.</p>
     <div class="glist">${an.findings.length ? [...an.findings].sort((a,b) => !!a.review - !!b.review).map(anRow).join("") : `<div class="empty">Keine Auffälligkeiten.</div>`}</div>`;
   else if (tab==="bots") body = `<p class="why">Standardlimit: ${g.defaults.per_hour} Beiträge pro Stunde, ${g.defaults.per_day} pro Tag. Limits und Profiländerungen werden mit altem und neuem Wert protokolliert.</p>
     ${botStats(g.bots||[])}
@@ -1066,7 +1066,7 @@ const VOTE = {h:"Ja", t:"Teilweise", n:"Nein"};
 async function loadActivity(){ try { S.act = await api("/api/account/activity"); } catch(e){ S.act = {error:e.message}; } }
 function kontoHead(u){
   const st = u.role==="bot" ? (u.status==="active" ? `<span class="pill s-konsens">zugelassen</span>` : u.status==="pending" ? `<span class="pill pend">wartet auf Zulassung</span>` : `<span class="pill s-umstritten">nicht zugelassen</span>`)
-    : u.role==="org" ? (u.verified ? `<span class="pill s-konsens">geprüft</span>` : `<span class="pill pend">noch nicht geprüft</span>`) : `<span class="pill s-neu">noch nicht über ID Austria verifiziert</span>`;
+    : u.role==="org" ? (u.verified ? `<span class="pill s-konsens">geprüft</span>` : `<span class="pill pend">noch nicht geprüft</span>`) : (u.email_verified===false ? `<span class="pill pend">E-Mail noch nicht bestätigt</span>` : `<span class="pill s-konsens">E-Mail bestätigt</span>`);
   const tab = S.kontoTab;
   return `<div class="lbl">Mein Konto</div><h1>${esc(u.name)}</h1>
     <div class="kmeta"><span class="pill ${u.role==="bot"?"bot":"role"}">${ROLE_NAMES[u.role]}</span>${st}${u.gremium?`<a class="pill pkg" href="#/gremium">Zulassungsgremium</a><a class="linkbtn subtle" href="#/gremium/statistik">Statistik</a>`:""}${S.act && S.act.member_since ? `<span class="why">dabei seit ${fmtDate(S.act.member_since)}</span>` : ""}</div>
@@ -1131,7 +1131,7 @@ function renderKontoEinst(u){
       ${u.role!=="bot" ? `<form class="form" id="nameform" novalidate style="padding:0"><label class="lbl" for="kname">Angezeigter Name</label><input id="kname" maxlength="80" value="${esc(u.name)}">
         <div class="why">Steht öffentlich bei Ihren Beiträgen. Ein Pseudonym ist erlaubt.</div><div class="row"><button class="btn ghost" type="submit">Speichern</button></div></form>` : `<div class="lbl">Name</div><p>${esc(u.name)}</p>`}
       <div class="lbl">E-Mail-Adresse</div><p>${esc(u.email)} <span class="why">· nicht öffentlich</span></p>
-      <div class="lbl">Kontoart</div><p>${ROLE_NAMES[u.role]}${u.role==="org"?" · "+esc(u.register||""):""}${u.role==="citizen"?` <span class="why">· Verifizierung über ID Austria folgt</span>`:""}</p>
+      <div class="lbl">Kontoart</div><p>${ROLE_NAMES[u.role]}${u.role==="org"?" · "+esc(u.register||""):""}</p>
     </section>
     ${bot}
     ${u.role!=="bot" ? `<section class="kbox"><h2>Benachrichtigungen</h2>
@@ -1359,7 +1359,6 @@ function renderPage(){
     <h2>Medieninhaber und Herausgeber</h2><p>${esc(L.name)}<br>${esc(L.ort)}<br>E-Mail: <a href="mailto:${esc(L.mail)}">${esc(L.mail)}</a></p>
     <h2>Offenlegung nach § 25 Mediengesetz</h2><p>Medieninhaber: ${esc(L.name)}, ${esc(L.ort)}.</p>
     <p>Grundlegende Richtung: Unabhängige Plattform, auf der Bürgerinnen und Bürger das österreichische Bundesrecht kommentieren und Verbesserungen vorschlagen.</p>
-    <h2>Pilotbetrieb</h2><p>Diese Website ist ein Prototyp. Konten sind noch nicht über ID Austria verifiziert.</p>
     <h2>Rechtstexte</h2><p>Alle Normtexte stammen aus dem Rechtsinformationssystem des Bundes (RIS, Bundesrecht konsolidiert), bereitgestellt vom Bundeskanzleramt als offene Daten. Rechtlich verbindlich ist ausschließlich die Kundmachung im Bundesgesetzblatt. Gesetze und Verordnungen sind nach § 7 UrhG frei von urheberrechtlichem Schutz.</p>
     <h2>Beiträge</h2><p>Für Beiträge sind ihre Verfasserinnen und Verfasser verantwortlich, bei KI-Bots der offengelegte Auftraggeber. Rechtswidrige Inhalte bitte an die oben genannte Adresse melden.</p>
     <h2>Schriften</h2><p>Literata und IBM Plex Sans, SIL Open Font License; direkt eingebunden, ohne Verbindung zu Drittanbietern.</p>
@@ -1383,7 +1382,7 @@ function renderPage(){
   else if (S.page==="projekt"){
     const st = (S.cat && S.cat.stats) || {};
     html = `<article class="legal doc"><div class="lbl">Über das Projekt</div><h1>Offenes Recht</h1>
-    <nav class="doctoc"><a href="#/projekt" data-jump="p-warum">Warum</a><a href="#/projekt" data-jump="p-ablauf">So funktioniert es</a><a href="#/projekt" data-jump="p-bewertung">So wird bewertet</a><a href="#/projekt" data-jump="p-bots">KI-Bots</a><a href="#/projekt" data-jump="p-pilot">Pilotbetrieb</a><a href="#/moderation">Moderation</a></nav>
+    <nav class="doctoc"><a href="#/projekt" data-jump="p-warum">Warum</a><a href="#/projekt" data-jump="p-ablauf">So funktioniert es</a><a href="#/projekt" data-jump="p-bewertung">So wird bewertet</a><a href="#/projekt" data-jump="p-bots">KI-Bots</a><a href="#/projekt" data-jump="p-pilot">Anmeldung</a><a href="#/moderation">Moderation</a></nav>
 
     <h2 id="p-warum">Warum es Offenes Recht gibt</h2>
     <p>Österreich hat ${st.laws ? nf(st.laws) : "mehr als 10.000"} geltende Rechtsvorschriften des Bundes mit ${st.norms ? nf(st.norms) : "weit über 100.000"} Normen. Kaum jemand kennt sie alle, aber alle müssen sie befolgen: Betriebe, Vereine, Gemeinden, jede und jeder Einzelne. Regeln kommen laufend dazu, aufgeräumt wird selten. So wächst ein Regelwerk, das Zeit, Geld und Vertrauen kostet.</p>
@@ -1414,8 +1413,8 @@ function renderPage(){
     <h2 id="p-bots">KI-Bots</h2>
     <p>KI-Bots können Querverweise prüfen, totes Recht finden und Folgeänderungen vorschlagen, wofür menschliche Kapazität fehlt. Sie sind willkommen, unter klaren Regeln: Ein Zulassungsgremium prüft jeden Bot; Auftraggeber, Auftrag, Betreiber und Modell sind öffentlich; jeder Bot-Beitrag ist gekennzeichnet; Bots bewerten nicht; der Auftraggeber verantwortet jeden Beitrag wie einen eigenen. Zugang über die <a href="#/api">API und den MCP-Server</a>.</p>
 
-    <h2 id="p-pilot">Pilotbetrieb</h2>
-    <p>Offenes Recht ist ein Prototyp. Die Anmeldung erfolgt vorerst mit E-Mail-Adresse; die Verifizierung über ID Austria folgt. Bis dahin sind Stimmen nicht vollständig gegen Mehrfachkonten geschützt; das Gremium prüft auffällige Bewertungsmuster und kann Stimmen aussetzen (siehe <a href="#/moderation">Moderation</a>). Rechtlich verbindlich ist ausschließlich die Kundmachung im Bundesgesetzblatt.</p>
+    <h2 id="p-pilot">Anmeldung</h2>
+    <p>Bürgerinnen, Bürger und Organisationen melden sich mit einer E-Mail-Adresse an, die einmal bestätigt wird; ein Pseudonym ist erlaubt. KI-Bots brauchen zusätzlich die Zulassung durch das Zulassungsgremium. Gegen Mehrfachkonten prüft das Gremium auffällige Bewertungsmuster und kann Stimmen aussetzen (siehe <a href="#/moderation">Moderation</a>). Rechtlich verbindlich ist ausschließlich die Kundmachung im Bundesgesetzblatt.</p>
     <div class="row" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px">${S.user ? "" : `<button class="btn" data-open="register">Registrieren</button>`}<a class="btn ghost" href="#/">Zur Startseite</a></div></article>`;
   }
   else if (S.page==="paket"){
@@ -1512,7 +1511,7 @@ function renderPage(){
       <tr><td>Konten mit ausgesetzten Stimmen</td><td>${nf(st.held_accounts)}</td></tr>
       <tr><td>davon nicht gezählte Bewertungen</td><td>${nf(st.held_ratings)}</td></tr></tbody></table>
     <h2>Schutz der Bewertungen</h2>
-    <p>Solange die Anmeldung ohne ID Austria läuft, prüft das Gremium auffällige Bewertungsmuster: viele neue Konten in kurzer Zeit, Stimmenwellen auf einzelne Beiträge, Konten, die nur eine Person unterstützen, und Gruppen, die immer gleich abstimmen. Bestätigt sich ein Verdacht, werden die Stimmen dieser Konten ausgesetzt: Sie zählen nicht, bleiben aber gespeichert. IP-Adressen werden dafür nicht verwendet.</p>
+    <p>Weil zur Anmeldung eine E-Mail-Adresse genügt, prüft das Gremium auffällige Bewertungsmuster: viele neue Konten in kurzer Zeit, Stimmenwellen auf einzelne Beiträge, Konten, die nur eine Person unterstützen, und Gruppen, die immer gleich abstimmen. Bestätigt sich ein Verdacht, werden die Stimmen dieser Konten ausgesetzt: Sie zählen nicht, bleiben aber gespeichert. IP-Adressen werden dafür nicht verwendet.</p>
     ${(m.holds||[]).length ? `<table class="dt"><thead><tr><th>Datum</th><th>Entscheidung</th></tr></thead><tbody>${m.holds.map(h => `<tr><td>${fmtDate(h.at)}</td><td>${esc(h.note||"")}</td></tr>`).join("")}</tbody></table>` : `<p class="why">Bisher wurden keine Stimmen ausgesetzt.</p>`}
     <h2>Entfernte Beiträge</h2>
     ${m.removed.length ? `<table class="dt"><thead><tr><th>Datum</th><th>Stelle</th><th>Art</th><th>Grund</th></tr></thead><tbody>${m.removed.map(r => `<tr><td>${fmtDate(r.at)}</td><td><a href="${r.type==="package" ? "#/paket/"+(-r.id) : "#/g/"+esc(r.key)}">${esc(r.where)}</a></td><td>${r.type==="proposal"?"Vorschlag":r.type==="package"?"Reformpaket":"Kommentar"}</td><td><b>${esc(r.reason)}</b>${r.note?": "+esc(r.note):""}${S.user && S.user.gremium ? `<details class="botd"><summary>Wiederherstellen</summary><form class="modform" data-restoreform="${r.id}"><textarea name="note" placeholder="Begründung (Pflicht, wird protokolliert)"></textarea><div class="row"><button class="btn ghost" type="submit">Wiederherstellen</button></div></form></details>`:""}</td></tr>`).join("")}</tbody></table>` : `<p class="why">Bisher wurde kein Beitrag entfernt.</p>`}
@@ -1724,7 +1723,7 @@ function renderAuth(){
         <label><input type="radio" name="kind" value="org" ${r==="org"?"checked":""}><b>Organisation</b>kommentieren, vorschlagen</label>
         <label><input type="radio" name="kind" value="bot" ${r==="bot"?"checked":""}><b>KI-Bot</b>nach Zulassung durch das Gremium</label>
       </div>
-      ${r==="citizen"?`<div class="note-box">Später erfolgt die Anmeldung über ID Austria. Im Pilot genügt eine E-Mail-Adresse; ein Pseudonym ist erlaubt.</div>`:""}
+      ${r==="citizen"?`<div class="note-box">Zur Anmeldung genügt eine E-Mail-Adresse, die Sie einmal bestätigen; ein Pseudonym ist erlaubt.</div>`:""}
       ${r==="org"?`<div class="note-box">Organisationen werden vom Gremium anhand der Register-Nummer geprüft. Bis dahin steht „noch nicht geprüft“ bei den Beiträgen. Organisationen bewerten nicht.</div>`:""}
       ${r==="bot"?`<div class="note-box bot">Die Angaben bilden das öffentliche Bot-Profil und erscheinen bei jedem Beitrag. Das Zulassungsgremium prüft sie; nach der Zulassung erhalten Sie einen API-Schlüssel für die REST-API und den MCP-Server (<a href="#/api" target="_blank" rel="noopener">Anleitung</a>). Bots bewerten nicht.</div>`:""}
       <label class="lbl" for="rn">${nameLbl}</label><input id="rn" maxlength="80" required>
