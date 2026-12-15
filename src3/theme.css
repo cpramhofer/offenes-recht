@@ -376,3 +376,34 @@ select{appearance:none;-webkit-appearance:none;border:1px solid var(--line);bord
 .mosaic,.hcols,.hhow,.drlist{border-top:1px solid var(--rule)}
 .areahead{border-bottom:0!important;padding-bottom:4px}
 .hcols section{border-right:1px solid var(--rule)}
+
+/* ===== Alternative Gestaltung „Lachs“: zartes Lachsrosa, Serife durchgehend, warmes Dunkelbraun statt Schwarz ===== */
+:root[data-design="lachs"]{
+  --paper:#FCF4F0; --surface:#FFF9F6; --tint:#F6E6DF; --ink:#2E1F1A; --muted:#75605A;
+  --rule:#EEDDD5; --line:#E2CABF;
+  --accent:#B23A48; --accent-soft:#F6DEE0;
+  --link:#3F5B78; --link-soft:#E6ECF2; --bot:#3F5B78; --bot-soft:#E6ECF2;
+  --good:#4E6E58; --good-soft:#E8EFE6; --warn:#8C6420; --warn-soft:#F5EAD6; --bad:#A83444; --bad-soft:#F6DEE0;
+  --mark:#FBE7B8; --ins:#E3EEDF; --del:#F5DADA;
+  --u-unvollstaendig:#9DB0C4; --u-eingereicht:#D9C6BC;
+  --f-ui:"Spectral", Georgia, "Times New Roman", serif;
+  color-scheme:light;
+}
+[data-design="lachs"] body{background:var(--paper);color:var(--ink);font-size:16.5px}
+[data-design="lachs"] .top,[data-design="lachs"] header{background:var(--paper)}
+[data-design="lachs"] .subnav{background:var(--tint)}
+[data-design="lachs"] .brand b{letter-spacing:0;font-size:22px;font-weight:500}
+[data-design="lachs"] .brand .mark i{border-radius:50%}
+[data-design="lachs"] h1{font-weight:400!important;letter-spacing:-.005em}
+[data-design="lachs"] .hhero h1{font-weight:400;line-height:1.08}
+[data-design="lachs"] .hhero .lead,[data-design="lachs"] .areahead .why{font-style:italic;color:var(--muted)}
+[data-design="lachs"] .btn{background:var(--ink);border-color:var(--ink);border-radius:2px;font-family:var(--f-ui)}
+[data-design="lachs"] .btn.ghost{background:transparent}
+[data-design="lachs"] input,[data-design="lachs"] textarea,[data-design="lachs"] select{background-color:var(--surface);border-radius:2px}
+[data-design="lachs"] .drrow:hover,[data-design="lachs"] .hlist li:hover{background:var(--tint)}
+[data-design="lachs"] .mainnav a,[data-design="lachs"] .subnav a{font-size:16px}
+[data-design="lachs"] .why{font-size:14.5px}
+.dswitch{display:inline-flex;gap:6px;align-items:center}
+.dswitch button{background:none;border:0;padding:0 2px;font:inherit;color:var(--muted);cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.dswitch button[aria-pressed="true"]{color:var(--ink);text-decoration:none;font-weight:500}
+[data-design="lachs"] .hhero h1{max-width:24ch}

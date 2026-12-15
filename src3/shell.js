@@ -68,3 +68,12 @@ function renderAcct(){
 function areaHead(area, title, lead){
   return `<div class="areahead"><h1>${title}</h1>${lead?`<p class="why">${lead}</p>`:""}</div>`;
 }
+// ---- Gestaltung umschalten (Secession / Lachs), gemerkt im Browser
+function markDesign(){ const d = document.documentElement.dataset.design || ""; document.querySelectorAll(".dswitch button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.design===d))); }
+document.addEventListener("click", e => {
+  const b = e.target.closest(".dswitch button"); if (!b) return;
+  const d = b.dataset.design; if (d) document.documentElement.dataset.design = d; else delete document.documentElement.dataset.design;
+  try { localStorage.setItem("or.design", d); } catch(_){}
+  markDesign(); if (typeof drawMosaic==="function") drawMosaic();
+});
+markDesign();
