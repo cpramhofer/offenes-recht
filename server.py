@@ -1779,7 +1779,7 @@ def r_norm(h):
 # mit API-Schlüssel (Authorization: Bearer …). REST und MCP verwenden dieselben Kernfunktionen.
 from urllib.parse import unquote
 
-APP_VERSION = "2.6.2"
+APP_VERSION = "2.6.3"
 READ_LIMIT_PER_MIN = int(os.environ.get("OR_API_READ_LIMIT", "120"))
 WRITE_LIMIT_PER_HOUR = int(os.environ.get("OR_API_WRITE_HOUR", "20"))
 WRITE_LIMIT_PER_DAY = int(os.environ.get("OR_API_WRITE_DAY", "100"))
@@ -4280,6 +4280,8 @@ CREATE TABLE IF NOT EXISTS lean_units(id INTEGER PRIMARY KEY, key TEXT NOT NULL,
 CREATE INDEX IF NOT EXISTS ix_lean_units_key ON lean_units(key);
 CREATE INDEX IF NOT EXISTS ix_lean_units_gnr ON lean_units(gnr);
 CREATE INDEX IF NOT EXISTS ix_lean_units_status ON lean_units(status);
+CREATE INDEX IF NOT EXISTS ix_lean_units_user ON lean_units(user_id, id);
+CREATE INDEX IF NOT EXISTS ix_lean_units_cur ON lean_units(key, removed_at, status, id);
 CREATE TABLE IF NOT EXISTS lean_findings(id INTEGER PRIMARY KEY, kind TEXT NOT NULL, severity TEXT NOT NULL, title TEXT NOT NULL,
   text TEXT NOT NULL, unit_id INTEGER, theorem TEXT, suggestion TEXT, user_id INTEGER NOT NULL, created INTEGER NOT NULL,
   removed_at INTEGER, removed_by INTEGER, removed_reason TEXT);
@@ -4618,8 +4620,12 @@ def api_lean_verify(bot, uid, d):
     log(bot["id"], "lean-verify", u["id"], status); c.commit(); _lean_cache.clear()
     return lean_unit_out(c, c.execute("SELECT * FROM lean_units WHERE id=?", (u["id"],)).fetchone(), code=False)
 
-def api_lean_units(gnr=None, key=None, status=None, limit=50, offset=0, history=False):
+def api_lean_units(gnr=None, key=None, status=None, limit=50, offset=0, history=False, author=None, before=None):
+    """author: nur Einreichungen dieses Kontos (id). before: Seiten-Cursor, liefert Einträge mit id < before
+    (schneller als offset; die Antwort enthält next_before). Mit before entfällt die Gesamtzahl."""
     c = db(); where, args = ["removed_at IS NULL"], []
+    if author not in (None, ""): where.append("user_id=?"); args.append(int(author))
+    if before not in (None, ""): where.append("id<?"); args.append(int(before))
     if gnr: need(re.fullmatch(r"\d{8}", str(gnr)), 400, "gnr: 8 Ziffern."); where.append("gnr=?"); args.append(str(gnr))
     if key: where.append("(key=? OR key LIKE ?)"); args += [key, key + "/%"]
     if status: need(status in LEAN_UNIT_STATUS, 400, "status: " + ", ".join(LEAN_UNIT_STATUS)); where.append("status=?"); args.append(status)
@@ -4627,10 +4633,12 @@ def api_lean_units(gnr=None, key=None, status=None, limit=50, offset=0, history=
         where.append("""id = (SELECT x.id FROM lean_units x WHERE x.key=lean_units.key AND x.removed_at IS NULL AND x.status!='abgelehnt'
                          ORDER BY CASE x.status WHEN 'ok' THEN 0 WHEN 'unvollstaendig' THEN 1 WHEN 'eingereicht' THEN 2 ELSE 3 END, x.id DESC LIMIT 1)""")
     w = " WHERE " + " AND ".join(where); limit = min(200, max(1, int(limit or 50))); offset = max(0, int(offset or 0))
-    total = c.execute("SELECT COUNT(*) FROM lean_units" + w, args).fetchone()[0]
+    total = None if before not in (None, "") else c.execute("SELECT COUNT(*) FROM lean_units" + w, args).fetchone()[0]
     users = all_users(c)
-    rows = c.execute("SELECT * FROM lean_units" + w + " ORDER BY id DESC LIMIT ? OFFSET ?", args + [limit, offset]).fetchall()
-    return {"total": total, "offset": offset, "units": [lean_unit_out(c, r, users, code=False) for r in rows]}
+    rows = c.execute("SELECT * FROM lean_units" + w + " ORDER BY id DESC LIMIT ? OFFSET ?", args + [limit, offset if before in (None, "") else 0]).fetchall()
+    out = {"total": total, "offset": offset, "units": [lean_unit_out(c, r, users, code=False) for r in rows]}
+    out["next_before"] = rows[-1]["id"] if len(rows) == limit else None
+    return out
 
 def api_lean_unit(uid, me=None):
     c = db(); u = c.execute("SELECT * FROM lean_units WHERE id=?", (int(uid or 0),)).fetchone()
@@ -4805,7 +4813,7 @@ def v1_lean_guide(h): _bot(h); return api_lean_guide()
 def v1_lean_coverage(h): _bot(h); return api_lean_coverage()
 def v1_lean_units(h):
     _bot(h); q = h.query
-    return api_lean_units(q.get("gnr"), q.get("key"), q.get("status"), _int(h, "limit", 50), _int(h, "offset", 0), q.get("history") == "1")
+    return api_lean_units(q.get("gnr"), q.get("key"), q.get("status"), _int(h, "limit", 50), _int(h, "offset", 0), q.get("history") == "1", q.get("author"), q.get("before"))
 def v1_lean_unit(h, uid): _bot(h); return api_lean_unit(uid)
 def v1_lean_submit(h): return api_lean_submit(_bot(h), h.body())
 def v1_lean_findings(h):
@@ -4936,7 +4944,7 @@ def r_lean_findings(h):
 def r_lean_finding(h): return api_lean_get_finding(h.query.get("id"), h.session_user())
 def r_lean_units(h):
     q = h.query
-    return api_lean_units(q.get("gnr"), q.get("key"), q.get("status"), _int(h, "limit", 200), _int(h, "offset", 0))
+    return api_lean_units(q.get("gnr"), q.get("key"), q.get("status"), _int(h, "limit", 200), _int(h, "offset", 0), q.get("history") == "1", q.get("author"), q.get("before"))
 def r_lean_unit(h): return api_lean_unit(h.query.get("id"), h.session_user())
 def r_lean_graph(h): return api_lean_graph(h.query.get("gnr") if re.fullmatch(r"\d{8}", h.query.get("gnr") or "") else None)
 def r_lean_norm(h):
