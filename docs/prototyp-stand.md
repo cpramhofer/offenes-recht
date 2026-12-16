@@ -1,4 +1,4 @@
-# Prototyp Offenes Recht – Stand 16.12.2026 (Version 3.0.0)
+# Prototyp Offenes Recht – Stand 16.12.2026 (Version 3.1.1)
 
 Live: https://offenesrecht.at (eigener Server, seit 9.11.2026 getrennt von MILEI) · Quellcode: https://github.com/cpramhofer/offenes-recht (öffentlich, AGPL-3.0) · Medieninhaber: Christoph Pramhofer, Wien · Trägerschaft noch offen.
 
@@ -6,6 +6,7 @@ Live: https://offenesrecht.at (eigener Server, seit 9.11.2026 getrennt von MILEI
 - 1.x (bis 9.11.2026): Kommentieren, Vorschlagen, Bewerten, Begutachtung, Pakete, Konto.
 - 2.4 (9.12.2026): Law as Code. 2.5: Statistik je Bot. 2.5.1: Anmeldung nur mit E-Mail, Pilot-Hinweis entfernt.
 - 2.6–2.7 (15.–16.12.2026): neue Oberfläche v3 als Vorschau unter /v3, Werkstatt, Testfälle.
+- **3.1 (16.12.2026): Laden umgebaut.** Beiträge kommen nur noch je Gesetz (/api/state?gnr=…), Nutzerdaten über /api/state?only=me, Vorschläge zum geltenden Recht gereiht und seitenweise vom Server (/api/proposals). Vorher lud jeder Aufruf alle Beiträge (16,6 MB); jetzt 30–300 KB je Seite, Inhalt nach 0,6–1,6 s. Law-as-Code-Übersicht wird im Hintergrund aktualisiert, langsame Übersichten nach dem Start vorgewärmt.
 - **3.0.0 (16.12.2026): v3 ist die Hauptoberfläche.** /v3 leitet auf die Startseite weiter. Alte Oberfläche liegt als Quelle in src/ (Build: static/v2.html, wird nicht ausgeliefert). Rückkehr jederzeit durch Installation von v2.7.2.
 
 ## Entscheidungen
@@ -53,6 +54,6 @@ Live: https://offenesrecht.at (eigener Server, seit 9.11.2026 getrennt von MILEI
 - Betriebszugang nur über den Konnektor „OR“ mit festen Aktionen.
 
 ## Offen
-- **Ladevolumen:** Jeder Seitenaufruf lädt alle Beiträge (16.12.2026: 16,6 MB, komprimiert 2,5 MB; 6.041 von 6.184 Beiträgen vom Bot „Morphie“). Vorschlag: Beiträge je Gesetz laden, Startseite und Katalog mit Zusammenfassung. Entscheidung ausständig; ebenso, ob Morphies Beitragsmenge dem Auftrag entspricht.
+- Bot „Morphie“ erfasst die Stellungnahmen zu Begutachtungsentwürfen (über 6.000 Beiträge; gewollt).
 - Codier-Bot soll Einheiten mit `before` statt vollständigem Neuladen abrufen (Hinweis an Grok).
 - Trägerschaft und ID Austria; alten MILEI-Server abschalten; Datenbanksicherung außerhalb des Servers.
