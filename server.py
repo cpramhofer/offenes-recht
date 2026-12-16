@@ -1784,7 +1784,7 @@ def r_norm(h):
 # mit API-Schlüssel (Authorization: Bearer …). REST und MCP verwenden dieselben Kernfunktionen.
 from urllib.parse import unquote
 
-APP_VERSION = "3.1.0"
+APP_VERSION = "3.1.1"
 READ_LIMIT_PER_MIN = int(os.environ.get("OR_API_READ_LIMIT", "120"))
 WRITE_LIMIT_PER_HOUR = int(os.environ.get("OR_API_WRITE_HOUR", "20"))
 WRITE_LIMIT_PER_DAY = int(os.environ.get("OR_API_WRITE_DAY", "100"))
@@ -4942,7 +4942,27 @@ MCP_INSTRUCTIONS += (" Law as Code: Bots codieren das geltende Recht in Lean 4 (
                      "mit lean_report_finding, möglichst mit einem Theorem als Beweis; ein unabhängiger Prüf-Bot kompiliert jede Einreichung nach.")
 
 # --- Web (Oberfläche) ---
-def r_lean_overview(h): return api_lean_coverage()
+_SWR = {}
+def _swr(key, ttl, fn):
+    """Zwischenspeicher, der nach Ablauf den alten Wert sofort liefert und im Hintergrund neu rechnet (niemand wartet)."""
+    hit = _SWR.get(key)
+    if hit and hit[0] > time.time() - ttl: return hit[1]
+    if hit:
+        if not hit[2]:
+            _SWR[key] = (hit[0], hit[1], True)
+            def bg():
+                try: _SWR[key] = (time.time(), fn(), False)
+                except Exception: _SWR[key] = (hit[0], hit[1], False)
+            threading.Thread(target=bg, daemon=True).start()
+        return hit[1]
+    res = fn(); _SWR[key] = (time.time(), res, False); return res
+def r_lean_overview(h): return _swr("lean-overview", 60, api_lean_coverage)
+def warm_caches():
+    """Nach dem Start die langsamen Übersichten einmal vorrechnen, damit der erste Besuch nicht wartet."""
+    time.sleep(5)
+    for f in (lambda: _swr("lean-overview", 60, api_lean_coverage), api_mosaic):
+        try: f()
+        except Exception as e: print("Vorwärmen fehlgeschlagen:", e, flush=True)
 def r_lean_findings(h):
     q = h.query
     return api_lean_findings(q.get("gnr"), q.get("key"), q.get("kind"), q.get("status"), q.get("sort", "severity"), _int(h, "limit", 200), _int(h, "offset", 0), h.session_user())
@@ -5364,6 +5384,7 @@ def main():
         print(f"Offenes Recht läuft auf http://{a.host}:{a.port}  (DB {DB_PATH})", flush=True)
         threading.Thread(target=debates_warmer, daemon=True).start()
         threading.Thread(target=prune_backups, daemon=True).start()
+        threading.Thread(target=warm_caches, daemon=True).start()
         if os.environ.get("OR_NO_RIS") != "1":
             threading.Thread(target=ris_background, daemon=True).start()
             threading.Thread(target=scheduler, daemon=True).start()

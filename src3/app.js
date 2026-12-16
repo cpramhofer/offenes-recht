@@ -879,8 +879,9 @@ async function loadRefs(key){
 }
 document.addEventListener("toggle", e => { const d = e.target; if (d.matches && d.matches("details.refs")){ if (d.open) loadRefs(d.dataset.refs); else if (S.refsOpen===d.dataset.refs) S.refsOpen = null; } }, true);
 function renderWelcome(panel){
-  if (!S.propsBest){ loadPropsBest().then(() => { if (S.mode==="home" || !S.sel) renderPanel(); }); }
-  const props = (S.propsBest || []).slice(0,4);
+  const vis = panel.offsetParent !== null;          // nur laden, wenn die Seitenleiste sichtbar ist
+  if (!S.propsTop && vis){ S.propsTop = []; api("/api/proposals?mode=best&limit=4").then(j => { S.propsTop = j.proposals; if (S.mode==="home" || !S.sel) renderPanel(); }).catch(() => {}); }
+  const props = S.propsTop || [];
   panel.innerHTML = `<div class="ph"><div class="lbl">So funktioniert es</div><h3 style="margin:4px 0 0;font-size:16px">Recht gemeinsam verbessern</h3>
     <p class="excerpt" style="-webkit-line-clamp:unset">Rechtsvorschrift wählen, Absatz anklicken, kommentieren oder eine bessere Formulierung vorschlagen. Bürgerinnen und Bürger bewerten mit einer einzigen Frage: Fördert es Wachstum und Wohlstand für alle?</p>
     <div class="row" style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">${S.user?"":`<button class="btn" data-open="register">Registrieren</button>`}<a class="btn ghost" href="#/projekt/bewertung">So wird bewertet</a><button class="btn ghost" id="botsbtn">KI-Bots</button><a class="btn ghost" href="#/api">API &amp; MCP</a></div></div>
@@ -1813,7 +1814,7 @@ async function share(path){
 }
 function confirmInline(btn, q){ if (btn.dataset.armed) return true; btn.dataset.armed = "1"; btn.textContent = q; setTimeout(() => { delete btn.dataset.armed; }, 4000); return false; }
 function setPanel(v){ S.panel = v; if (v==="gremium") S.gremium=null; if (v==="bots") S.bots=null; updateSide(); renderPanel(); if (sideOn() && (narrow() || S.mode==="home")) $("panel").scrollIntoView({behavior:"smooth", block:"start"}); }
-async function refresh(){ if (S.mode==="law") await loadState(); await loadAll(); S.propsBest = null; if (S.mode==="home" && S.area==="recht") await loadProps(); if (S.page==="konto" && S.user) await loadActivity(); if (S.page==="gremium" && S.gTab!=="statistik" && S.user && S.user.gremium) await loadGremium(); render(); }
+async function refresh(){ if (S.mode==="law") await loadState(); await loadAll(); S.propsBest = null; S.propsTop = null; if (S.mode==="home" && S.area==="recht") await loadProps(); if (S.page==="konto" && S.user) await loadActivity(); if (S.page==="gremium" && S.gTab!=="statistik" && S.user && S.user.gremium) await loadGremium(); render(); }
 
 // ---- Ereignisse
 let qTimer = null;
