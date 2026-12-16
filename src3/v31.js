@@ -132,3 +132,21 @@ currentArea = function(){
   if (S.mode==="law" && !S.law){ const g = (location.hash.split("/")[2] || ""); return /^9/.test(g) ? "begutachtung" : "recht"; }
   return _currentArea31();
 };
+
+// ---- v3.2 ----
+// 8. Bereichsfarben: body trägt den aktuellen Bereich, damit Markierungen die Bereichsfarbe annehmen.
+//    Handy: Suche im aufgeklappten Menü.
+const _renderSide32 = renderSide;
+renderSide = function(){
+  _renderSide32();
+  document.body.dataset.area = currentArea() || "";
+  const nav = $("mainnav");
+  if (nav && !nav.querySelector(".navsearch")) nav.insertAdjacentHTML("afterbegin",
+    `<form class="navsearch" role="search"><input type="search" placeholder="Gesetz, Paragraph oder BGBl-Nummer" aria-label="Rechtsvorschrift suchen" value="${esc(S.cat.q||"")}"><button class="btn" type="submit">Suchen</button></form>`);
+};
+document.addEventListener("submit", async e => {
+  const f = e.target.closest(".navsearch"); if (!f) return;
+  e.preventDefault(); const q = f.querySelector("input").value.trim();
+  S.cat.q = q; S.cat.browse = true; document.body.dataset.navopen = "0"; applySide();
+  if (location.hash !== "#/recht") location.hash = "#/recht"; else { await loadCatalog(true); render(); }
+});

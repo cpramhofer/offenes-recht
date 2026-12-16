@@ -1246,7 +1246,7 @@ async function loadDebate(){
   if (S.deb && S.deb.issues && !S.debOpen) S.debOpen = new Set();
 }
 // Richtung je Stelle: Schattierung aus den Anteilen von Zurücknehmen, Präzisieren, Ausweiten (und ohne Richtung)
-const ST_TINT = {weniger:"#F0C49A", praez:"#D3D8E0", mehr:"#B5CDEB", "":"#EEF0F3"};
+const ST_TINT = {weniger:"#E7BFB2", praez:"#D9D9D4", mehr:"#BCD2DC", "":"#EEEEEA"};
 function stanceShade(c){
   const t = ["weniger","praez","mehr",""].reduce((n,k) => n + (c[k]||0), 0) || 1; let acc = 0;
   const stops = ["weniger","praez","mehr",""].filter(k => c[k]).map(k => { const a = acc; acc += c[k]*100/t; return `${ST_TINT[k]} ${a.toFixed(1)}% ${acc.toFixed(1)}%`; });
@@ -1467,7 +1467,8 @@ function renderPage(){
     if (z.error) html = `<article class="legal doc"><h1>Das Recht in Zahlen</h1><p>${esc(z.error)}</p></article>`;
     else {
       const lawLink = r => `<a href="#/g/${r.gnr}">${esc(r.abk || r.kurztitel)}</a>`;
-      const topTable = (rows, col, fmt) => `<table class="dt"><tbody>${rows.map((r,i) => `<tr><td>${i+1}.</td><td>${lawLink(r)}<div class="why">${esc(r.kurztitel)}</div></td><td class="num">${fmt(r[col], r)}</td></tr>`).join("")}</tbody></table>`;
+      const topRow = (r, i, col, fmt) => `<tr><td>${i+1}.</td><td>${lawLink(r)}${r.abk && r.abk!==r.kurztitel ? `<div class="why">${esc(r.kurztitel)}</div>` : ""}</td><td class="num">${fmt(r[col], r)}</td></tr>`;
+      const topTable = (rows, col, fmt) => `<table class="dt"><tbody>${rows.slice(0,5).map((r,i) => topRow(r, i, col, fmt)).join("")}</tbody></table>${rows.length > 5 ? `<details class="more5"><summary>Plätze 6 bis ${rows.length}</summary><table class="dt"><tbody>${rows.slice(5).map((r,i) => topRow(r, i+5, col, fmt)).join("")}</tbody></table></details>` : ""}`;
       const yrs = z.by_year || [], peak = yrs.reduce((a,b) => b[1] > a[1] ? b : a, [0,0]);
       html = `<article class="legal doc zahlen"><div class="lbl">Bundesrecht, geltende Fassung</div><h1>Das Recht in Zahlen</h1>
       <p>Wie viel Recht gilt in Österreich, wie alt ist es und wie oft wird es geändert? Alle Zahlen stammen aus dem Rechtsinformationssystem des Bundes (RIS) und werden wöchentlich aktualisiert.</p>

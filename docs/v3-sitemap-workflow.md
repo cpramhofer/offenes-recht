@@ -76,11 +76,31 @@ Grundsätze, nach denen entschieden wurde:
 | 15 | Begutachtung als Tabelle (v3) | Wunsch | wieder Kacheln (v2.6.5) |
 | 16 | Seitenleiste zum Absatz unübersichtlich | Wunsch | Aktionen oben, ruhige Bewertung (v2.6.6) |
 
-## 4. Offen für v3.2
+## 4. v3.2 (16.12.2026)
 
-- Suche am Handy außerhalb der Startseite (derzeit nur über die Startseite und den Katalog).
-- Mosaik: Sachgebiete beschriften, damit Lücken lesbar werden.
-- Farben der drei Debattenrichtungen (Zurücknehmen, Präzisieren, Ausweiten) und des Befunds „Lücke“ an die Palette angleichen.
-- Konto: zwei gestapelte Auswahlreihen (Beiträge/Pakete/… und Alle/Vorschläge/…) zu einer zusammenfassen.
-- Admin-Statistik und Zahlen-Seite: Tabellen kürzen, Rest aufklappbar.
-- Server-Texte „Gremium“ → „Admin“ beim Umschalten auf v3.
+**Bereichsfarben.** Jeder Hauptbereich hat ein farbiges Quadrat in der Navigation; dieselbe Farbe markiert den aktiven Haupt- und Unterreiter, den gewählten Absatz und die Spaltenköpfe der Startseite. So weiß man an der Farbe, in welchem Bereich man ist.
+
+| Bereich | Farbe | Bedeutung |
+|---|---|---|
+| Geltendes Recht | Grün | gilt |
+| Begutachtung | Ocker | in Arbeit, Frist läuft |
+| Law as Code | Blau | codiert (wie die Codier-Quadrate) |
+| Werkstatt | Rot | Befunde bearbeiten (wie die Befund-Quadrate) |
+| Über, Konto, Admin | ohne | – |
+
+Die Status-Quadrate bleiben unverändert: schwarz Beiträge, blau codiert, rot Befund. In der Gestaltung „Lachs“ sind die Bereichsfarben gedämpfte Varianten.
+
+Weitere Punkte:
+- **Suche am Handy** im aufgeklappten Menü, auf jeder Seite.
+- **Mosaik in neun Bändern** nach den Hauptgruppen der RIS-Systematik (Verfassung und Staat, Justiz, Finanzen, Sicherheit und Verwaltung, Wirtschaft, Arbeit und Soziales, Bildung und Kultur, Gesundheit und Umwelt, Verkehr und Technik), je mit Anzahl und Aktivität. Lücken sind jetzt einem Rechtsgebiet zuzuordnen.
+- **Debatten-Richtungen** in der Palette: zurücknehmen rostrot, präzisieren graphit, ausweiten schieferblau; Befundart „Lücke“ ocker statt orange.
+- **Konto:** Bereiche (Beiträge, Pakete, Bewertungen, Gefolgt) als Reiter, Filter als kleine Auswahl darunter; zwei Ebenen, klar unterscheidbar.
+- **Das Recht in Zahlen:** Ranglisten zeigen fünf Plätze, der Rest klappt auf; doppelte Titelzeilen entfallen.
+- Navigation bleibt auch bei schmaleren Fenstern einzeilig.
+
+Bewusst nicht gekürzt: die Admin-Statistik (nur für den Admin, vollständige Daten erwünscht).
+
+## 5. Offen
+
+- Server-Texte „Gremium“ → „Admin“ beim Umschalten der Hauptseite auf v3.
+- Mosaik mit echten Daten prüfen (auf der Testdatenbank kaum Aktivität).

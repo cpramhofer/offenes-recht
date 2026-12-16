@@ -512,3 +512,66 @@ a.btn.ghost,.legal a.btn.ghost{color:var(--ink);text-decoration:none}
   #regbtn{display:none}
   .brand b{font-size:16.5px}
 }
+
+/* ===================== v3.2 ===================== */
+/* Bereichsfarben (Wiener Moderne): Recht grün = gilt, Begutachtung ocker = in Arbeit, Law as Code blau = codiert, Werkstatt rot = Befunde bearbeiten */
+:root{--area-recht:#2F6B4F;--area-begut:#B07D1E;--area-code:var(--link);--area-werk:var(--accent)}
+:root[data-design="lachs"]{--area-recht:#4E6E58;--area-begut:#A8792A;--area-code:#3F5B78;--area-werk:#B23A48}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]):not([data-design="lachs"]){--area-recht:#7CC3A0;--area-begut:#E0B85A} }
+.mainnav a[data-area="recht"]::before,.mainnav a[data-area="begutachtung"]::before,.mainnav a[data-area="code"]::before,.mainnav a[data-area="werkstatt"]::before{content:"";display:inline-block;width:8px;height:8px;margin-right:8px;flex:0 0 auto}
+.mainnav a[data-area="recht"]::before{background:var(--area-recht)}
+.mainnav a[data-area="begutachtung"]::before{background:var(--area-begut)}
+.mainnav a[data-area="code"]::before{background:var(--area-code)}
+.mainnav a[data-area="werkstatt"]::before{background:var(--area-werk)}
+body{--area:var(--ink)}
+body[data-area="recht"]{--area:var(--area-recht)}
+body[data-area="begutachtung"]{--area:var(--area-begut)}
+body[data-area="code"]{--area:var(--area-code)}
+body[data-area="werkstatt"]{--area:var(--area-werk)}
+body[data-area="admin"],body[data-area="konto"],body[data-area="info"]{--area:var(--ink)}
+.mainnav a[aria-current="page"]{box-shadow:inset 0 -3px 0 var(--area)!important;border-bottom-color:transparent}
+.subnav a[aria-current="page"]{border-bottom-color:var(--area)}
+.ptabs button[aria-selected="true"]{box-shadow:inset 0 -3px 0 var(--area)!important;border-bottom-color:transparent!important}
+.ftabs button[aria-pressed="true"]{border-bottom-color:var(--area)}
+.unit.sel{box-shadow:inset 3px 0 0 var(--area)!important}
+@media (max-width:900px){ .mainnav a[aria-current="page"]{box-shadow:inset 4px 0 0 var(--area)!important;border-left:0} }
+.ah::before{content:"";display:inline-block;width:10px;height:10px;margin-right:10px;vertical-align:1px}
+.ah.a-begut::before{background:var(--area-begut)}.ah.a-code::before{background:var(--area-code)}.ah.a-werk::before{background:var(--area-werk)}
+.wlist .wl::before{background:var(--area-werk)}
+/* Handy: Suche im Menü */
+.navsearch{display:none}
+@media (max-width:900px){
+  .navsearch{display:flex;padding:12px 16px;border-bottom:1px solid var(--rule);gap:0}
+  .navsearch input{flex:1;min-width:0;height:40px;border:1px solid var(--line);border-right:0;padding:0 12px;font:inherit;font-size:15px;background:var(--surface);border-radius:0}
+  .navsearch .btn{height:40px}
+}
+/* Debatten-Richtungen in der Palette: zurücknehmen rostrot, präzisieren graphit, ausweiten schieferblau */
+:root{--s-weniger:#9C3D2B;--s-praez:#5E5E5A;--s-mehr:#2D5F73;--s-weniger-bg:#F3E2DC;--s-praez-bg:#EBEBE8;--s-mehr-bg:#DDE9EE;--k-luecke:#9A6B12}
+.chip.st-weniger{background:var(--s-weniger-bg);color:var(--s-weniger);border-color:#E2B9AC}
+.chip.st-praez{background:var(--s-praez-bg);color:var(--s-praez)}
+.chip.st-mehr{background:var(--s-mehr-bg);color:var(--s-mehr);border-color:#B3CDD8}
+.debatte .widerspruch .t-weniger,.debatte .dk-tile.st-weniger b,.debcard .ddstats .t-weniger b{color:var(--s-weniger)}
+.debatte .widerspruch .t-praez,.debatte .dk-tile.st-praez b,.debcard .ddstats .t-praez b{color:var(--s-praez)}
+.debatte .widerspruch .t-mehr,.debatte .dk-tile.st-mehr b,.debcard .ddstats .t-mehr b{color:var(--s-mehr)}
+/* Konto: Bereich als Reiter, Filter als kleine Auswahl darunter (zwei Ebenen, klar unterscheidbar) */
+.konto .seg.ksec{border:0;gap:2px;border-bottom:1px solid var(--rule);display:flex;flex-wrap:wrap;margin-bottom:10px}
+.konto .seg.ksec button{border:0!important;background:none!important;color:var(--muted)!important;padding:8px 12px;font-size:15px;border-bottom:3px solid transparent!important;margin-bottom:-1px}
+.konto .seg.ksec button[aria-pressed="true"]{color:var(--ink)!important;border-bottom-color:var(--ink)!important;font-weight:500}
+.konto .ktools .seg button{padding:3px 10px;font-size:13.5px}
+/* Zahlen: Ranglisten gekürzt */
+details.more5 summary{cursor:pointer;font-size:14px;color:var(--muted);padding:8px 0}
+/* Mosaik in Bändern */
+.mosaic{padding-top:10px}
+.mband{display:flex;align-items:flex-start;gap:16px;padding:5px 0;border-bottom:1px solid var(--rule)}
+.mband:last-child{border-bottom:0}
+.mbl{flex:0 0 220px;display:flex;flex-direction:column;line-height:1.25}
+.mbl b{font-weight:500;font-size:14px}
+.mbl span{font-size:12.5px;color:var(--muted)}
+canvas.mcv{display:block;cursor:pointer;margin-top:3px}
+@media (max-width:700px){ .mband{flex-direction:column;gap:4px} .mbl{flex:none} }
+.unit.sel{border-left-color:var(--area)!important;box-shadow:none!important}
+.brand{white-space:nowrap}
+.mainnav{flex-wrap:nowrap}
+.mainnav a{white-space:nowrap}
+[data-design="lachs"] .mainnav a{font-size:15.5px;padding:0 11px}
+@media (max-width:1280px){ .mainnav a{padding:0 9px} [data-design="lachs"] .mainnav a{font-size:15px;padding:0 8px} .topsearch{flex-basis:240px} }
