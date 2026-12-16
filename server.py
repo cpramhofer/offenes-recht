@@ -1285,7 +1285,28 @@ def r_state(h):
         rest["myRatings"] = {str(r["cid"]): r["v"] for r in c.execute("SELECT cid,v FROM ratings WHERE user_id=?", (u["id"],))}
         rest["myPairs"] = [[r["a"], r["b"]] for r in c.execute("SELECT a,b FROM pairwise WHERE user_id=?", (u["id"],))]
     tail = json.dumps(rest, ensure_ascii=False).encode()
+    if h.query.get("only") == "me": return b'{"contributions":[],' + tail[1:]   # v3: Nutzerdaten ohne Beitragsliste (Beiträge je Gesetz)
     return b'{"contributions":' + contributions_json(c, gnr) + b"," + tail[1:]
+
+_props_cache = {}
+def r_proposals(h):
+    """Vorschläge zum geltenden Recht, gereiht und seitenweise (statt alle Beiträge in den Browser zu laden).
+    mode: auto | best | new | contested; auto = „best“, sobald mindestens drei Vorschläge je 5 Stimmen haben, sonst „new“."""
+    c = db(); k = data_version(c)
+    lst = _props_cache.get(k)
+    if lst is None:
+        rows = c.execute("SELECT * FROM contributions WHERE type='prop' AND removed_at IS NULL AND key NOT LIKE '9%' ORDER BY id").fetchall()
+        lst = serialize(rows, contribution_stats(c, rows), all_users(c))
+        _props_cache.clear(); _props_cache[k] = lst
+    rated = sum(1 for x in lst if x["stats"]["total"] >= 5)
+    mode = h.query.get("mode") or "auto"
+    if mode not in ("best", "new", "contested"): mode = "best" if rated >= 3 else "new"
+    if mode == "new": out = sorted(lst, key=lambda x: (x["created"] or 0, x["id"]), reverse=True)
+    elif mode == "contested": out = sorted([x for x in lst if x["stats"]["total"] >= 5], key=lambda x: x["stats"]["total"] * (1 - abs(x["stats"]["share"] - .5) * 2), reverse=True)
+    else: out = sorted(lst, key=lambda x: x["stats"]["score"], reverse=True)
+    try: limit = max(1, min(200, int(h.query.get("limit") or 6))); offset = max(0, int(h.query.get("offset") or 0))
+    except ValueError: raise ApiError(400, "limit und offset müssen Zahlen sein.")
+    return {"mode": mode, "total": len(out), "all": len(lst), "rated": rated, "proposals": out[offset:offset + limit]}
 
 def create_contribution(u, d, via):
     need(u["status"] == "active", 403, "Ihr Konto ist noch nicht freigeschaltet." if u["role"] == "bot" else "Konto nicht aktiv.")
@@ -1763,7 +1784,7 @@ def r_norm(h):
 # mit API-Schlüssel (Authorization: Bearer …). REST und MCP verwenden dieselben Kernfunktionen.
 from urllib.parse import unquote
 
-APP_VERSION = "3.0.0"
+APP_VERSION = "3.1.0"
 READ_LIMIT_PER_MIN = int(os.environ.get("OR_API_READ_LIMIT", "120"))
 WRITE_LIMIT_PER_HOUR = int(os.environ.get("OR_API_WRITE_HOUR", "20"))
 WRITE_LIMIT_PER_DAY = int(os.environ.get("OR_API_WRITE_DAY", "100"))
@@ -4220,7 +4241,7 @@ def r_draft(h):
 ROUTES = {
     ("GET", "/api/catalog"): r_catalog, ("GET", "/api/sachgebiete"): r_sachgebiete,
     ("GET", "/api/law"): r_law, ("GET", "/api/norm"): r_norm,
-    ("GET", "/api/me"): r_me, ("GET", "/api/state"): r_state, ("GET", "/api/bots"): r_bots,
+    ("GET", "/api/me"): r_me, ("GET", "/api/state"): r_state, ("GET", "/api/proposals"): r_proposals, ("GET", "/api/bots"): r_bots,
     ("POST", "/api/register"): r_register, ("POST", "/api/login"): r_login, ("POST", "/api/logout"): r_logout,
     ("POST", "/api/ack-key"): r_ack_key,
     ("POST", "/api/reset-request"): r_reset_request, ("POST", "/api/reset"): r_reset,

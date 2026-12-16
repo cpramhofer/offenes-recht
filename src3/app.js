@@ -97,7 +97,7 @@ async function route(){
     if (S.debTab==="karte" && (!S.wk || S.wk.gnr!==p[1])){ S.wk = null; S.wkSel = null;
       api("/api/conflicts?gnr="+p[1]).then(j => { S.wk = j; wkLayout(S.wk); if (S.page==="debatte") renderPage(); }).catch(e => { S.wk = {error:e.message, gnr:p[1]}; if (S.page==="debatte") renderPage(); }); }
     if (S.debTab==="stellungnahmen" && (!S.debSn || S.debSn.gnr!==p[1])) api("/api/statements?gnr="+p[1]).then(j => { S.debSn = j; if (S.page==="debatte") renderPage(); }).catch(()=>{});
-    if (!S.all) await loadAll().catch(()=>{});
+    if (!S.base) await loadAll().catch(()=>{});
     render(); if (fresh || !S.deb) { await loadDebate(); render(); }
     if (fresh) window.scrollTo(0,0);
     if (S.debFocus){ const f = S.debFocus; S.debFocus = null; debGo(f); }
@@ -111,13 +111,13 @@ async function route(){
   if (p[0]==="code"){
     S.mode = "home"; S.gnr = null; S.law = null; S.page = "code"; if (S.panel==="anchor") S.panel = "default";
     S.cTab = ["register","karte","einheiten","agenten","einheit","befund"].includes(p[1]) ? p[1] : "uebersicht"; S.cId = p[2] || null;
-    if (!S.all) await loadAll().catch(()=>{});
+    if (!S.base) await loadAll().catch(()=>{});
     render(); await loadCode(S.cTab, S.cId); render(); window.scrollTo(0,0); hit("code"); return;
   }
   if (["impressum","datenschutz","reset","api","projekt","moderation","paket","zahlen","konto","gremium"].includes(p[0])){
     if (p[0]==="gremium"){
       S.gTab = GTABS.some(t => t[0]===p[1]) ? p[1] : "antraege"; if (S.panel==="gremium") S.panel = "default";
-      if (!S.all) await loadAll().catch(()=>{});
+      if (!S.base) await loadAll().catch(()=>{});
       if (S.user && S.user.gremium){
         if (S.gTab==="statistik"){ S.stats = null; try { S.stats = await api("/api/gremium/stats"); } catch(e){ S.stats = {error:e.message}; } }
         else await loadGremium();
@@ -129,7 +129,7 @@ async function route(){
     if (p[0]==="paket"){ try { S.pkg = await api("/api/package?id="+(+p[1]||0)); } catch(e){ S.pkg = {error:e.message}; } }
     S.mode = "home"; S.gnr = null; S.law = null; S.page = p[0]; S.resetToken = p[1] || null;
     if (S.panel==="anchor") S.panel = "default";
-    if (!S.all) await loadAll().catch(()=>{});
+    if (!S.base) await loadAll().catch(()=>{});
     render(); hit(["reset"].includes(p[0]) ? "other" : p[0]==="gremium" ? (S.gTab==="statistik" ? "statistik" : "other") : p[0]);
     const anchor = p[0]==="projekt" && p[1] ? $("p-"+p[1]) : null;
     if (anchor) anchor.scrollIntoView({block:"start"}); else window.scrollTo(0,0);
@@ -156,7 +156,8 @@ async function route(){
     if (S.area==="begutachtung" && S.bTab==="stellungnehmer") extra.push(api("/api/stakeholders").then(j => { S.shs = j.stakeholders; }).catch(() => { S.shs = []; }));
     if (S.area==="home") extra.push(api("/api/lean/overview").then(j => { S.lcov = j; }).catch(() => {}));
     if (S.area==="home") extra.push(api("/api/debates").then(j => { S.debates = j.debates; }).catch(() => { S.debates = []; }));
-    await Promise.all([loadAll(), loadTopLaws(), api("/api/drafts").then(j => { S.drafts = j.drafts; }).catch(() => { S.drafts = []; }), ...extra]);
+    if (S.area==="recht") extra.push(loadProps());
+    await Promise.all([loadAll(), api("/api/drafts").then(j => { S.drafts = j.drafts; }).catch(() => { S.drafts = []; }), ...extra]);
     render(); hit(S.area);
     if (S.jump){ const el = $(S.jump); S.jump = null; if (el) el.scrollIntoView({block:"start"}); } else window.scrollTo(0,0);
   }
@@ -191,9 +192,14 @@ function actsHtml(){
     ${r.mentions.length ? `<div class="act"><div class="lbl">„${esc(q)}“ steht außerdem im Text von</div><div class="chips">${r.mentions.map(chip).join("")}</div></div>` : ""}
   </div>`;
 }
+async function loadProps(){
+  const j = await api(`/api/proposals?mode=${S.propMode||"auto"}&limit=${S.propsAll ? 200 : 6}`).catch(() => ({proposals:[], total:0, mode:"new"}));
+  S.props = j.proposals; S.propsTotal = j.total; S.propsMode = j.mode;
+}
+async function loadPropsBest(){ const j = await api("/api/proposals?mode=best&limit=100").catch(() => ({proposals:[]})); S.propsBest = j.proposals; }
 async function loadAll(){
-  const [j, k] = await Promise.all([api("/api/state"), api("/api/packages").catch(() => ({packages:[], mine:{}}))]);
-  S.all = j.contributions; S.user = j.user; S.myRatings = j.myRatings; S.myPairs = new Set(j.myPairs.map(p => p.join("-")));
+  const [j, k] = await Promise.all([api("/api/state?only=me"), api("/api/packages").catch(() => ({packages:[], mine:{}}))]);
+  S.base = true; S.user = j.user; S.myRatings = j.myRatings; S.myPairs = new Set(j.myPairs.map(p => p.join("-")));
   S.pkgs = k.packages; S.myPkgRatings = k.mine;
   if (S.user && S.user.role!=="bot"){ try { const f = await api("/api/follows"); S.follows = new Set(f.follows.map(x => x.kind+":"+x.ref)); S.followList = f.follows; S.notify = f.notify; } catch(e){} }
   else { S.follows = new Set(); S.followList = []; }
@@ -364,13 +370,12 @@ function pkgCard(p){
 }
 function propModeAuto(){
   // Solange kaum bewertet wurde, sind die neuesten Vorschläge aussagekräftiger als eine Reihung nach Zustimmung
-  if (S.propMode) return S.propMode;
-  const rated = (S.all||[]).filter(c => c.type==="prop" && !c.removed && c.stats.total >= 5).length;
-  return rated >= 3 ? "best" : "new";
+  return S.propMode || S.propsMode || "new";
 }
 function homeProposals(){
+  return S.props || [];
   const mode = propModeAuto();
-  let ps = (S.all||[]).filter(c => c.type==="prop" && !c.removed && !/^9/.test(c.key));
+  let ps = [];
   if (mode==="new") ps.sort((a,b) => b.created - a.created || b.id - a.id);
   else if (mode==="contested") ps = ps.filter(c => c.stats.total >= 5).sort((a,b) => (b.stats.total*(1-Math.abs(b.stats.share-.5)*2)) - (a.stats.total*(1-Math.abs(a.stats.share-.5)*2)));
   else ps.sort((a,b) => b.stats.score - a.stats.score);
@@ -439,7 +444,7 @@ function renderBegutachtung(){
     body = `<section class="hprops" id="home-drafts" aria-labelledby="h-drafts">
       <div class="hprops-head"><h2 id="h-drafts">In Begutachtung</h2><span class="why">${act.length} ${act.length===1?"Gesetzesentwurf":"Gesetzesentwürfe"} der Ministerien. Bis zum Ende der Frist kann jede und jeder Stellung nehmen, hier Absatz für Absatz.</span></div>
       ${act.length ? `<div class="pgrid">${act.slice(0, S.draftsAll ? 99 : 9).map(draftCard).join("")}</div>
-        ${act.length > 9 && !S.draftsAll ? `<button class="linkbtn strong" id="draftsall">Alle ${act.length} laufenden Begutachtungen</button>` : ""}` : `<div class="empty">Gerade läuft keine Begutachtung.</div>`}
+        ${act.length > 9 && !S.draftsAll ? `<button class="linkbtn strong" id="draftsall">Alle ${act.length} laufenden Begutachtungen</button>` : ""}` : `<div class="empty">${S.drafts ? "Gerade läuft keine Begutachtung." : "Lade die Entwürfe …"}</div>`}
       ${done.length ? `<h2 class="drsub" id="h-drafts-done">Abgeschlossen, noch nicht in Kraft <span class="why">${done.length}</span></h2>
         <p class="why drsubp">Die Begutachtung ist vorbei, das Gesetz gilt aber noch nicht: bei der Regierung, im Parlament oder kundgemacht mit späterem Inkrafttreten. Kommentare und Vorschläge sind weiter möglich.</p>
         <div class="seg drseg" role="group" aria-label="Stand">${[["","Alle"],["regierung","Bei der Regierung"],["parlament","Im Parlament"],["kundgemacht","Kundgemacht"]].map(([k,l]) => `<button data-drstage="${k}" aria-pressed="${(S.drStage||"")===k}">${l} (${k ? done.filter(d => d.stage===k).length : done.length})</button>`).join("")}</div>
@@ -572,7 +577,7 @@ function renderStakeholder(){
 }
 function renderRecht(){
   const c = S.cat, st = c.stats || {groups:{}}, syncing = !st.laws, filtering = catFiltering();
-  const props = homeProposals(), shown = S.propsAll ? props : props.slice(0, 6);
+  const props = homeProposals(), shown = props;
   const top = (S.topLaws||[]).filter(r => r.nc > 0).slice(0, 3);
   const html = `${areaHead("recht", "Geltendes Recht", "Konsolidiertes Bundesrecht aus dem RIS. Kommentare, Änderungsvorschläge und Streichungen, bewertet nach einer Frage: Fördert es Wachstum und Wohlstand für alle?",
       [["laws","Rechtsvorschriften","#/recht","home-laws"],["props","Vorschläge","#/recht","home-props"],["pkgs","Reformpakete","#/recht","home-pkgs"],["zahlen","Das Recht in Zahlen","#/zahlen"]], "laws")}
@@ -606,7 +611,7 @@ function renderRecht(){
       <div class="seg" role="group" aria-label="Reihung">${[["best","Beste"],["new","Neueste"],["contested","Umstritten"]].map(([k,l]) => `<button data-pmode="${k}" aria-pressed="${propModeAuto()===k}">${l}</button>`).join("")}</div>
     </div>
     ${shown.length ? `<div class="pgrid">${shown.map(propCard).join("")}</div>` : `<div class="empty">Noch keine Vorschläge${propModeAuto()==="contested"?" mit genug Stimmen für diese Ansicht":""}.</div>`}
-    ${props.length > 6 && !S.propsAll ? `<button class="linkbtn strong" id="propsall">Alle ${props.length} Vorschläge ansehen</button>` : ""}
+    ${(S.propsTotal||0) > props.length && !S.propsAll ? `<button class="linkbtn strong" id="propsall">Alle ${nf(S.propsTotal)} Vorschläge ansehen</button>` : ""}
   </section>
   <section class="hprops" id="home-pkgs" aria-labelledby="h-pkgs">
     <div class="hprops-head"><h2 id="h-pkgs">Reformpakete</h2>
@@ -874,12 +879,12 @@ async function loadRefs(key){
 }
 document.addEventListener("toggle", e => { const d = e.target; if (d.matches && d.matches("details.refs")){ if (d.open) loadRefs(d.dataset.refs); else if (S.refsOpen===d.dataset.refs) S.refsOpen = null; } }, true);
 function renderWelcome(panel){
-  const all = S.all || [];
-  const props = all.filter(c => c.type==="prop").sort((a,b) => b.stats.score - a.stats.score).slice(0,4);
+  if (!S.propsBest){ loadPropsBest().then(() => { if (S.mode==="home" || !S.sel) renderPanel(); }); }
+  const props = (S.propsBest || []).slice(0,4);
   panel.innerHTML = `<div class="ph"><div class="lbl">So funktioniert es</div><h3 style="margin:4px 0 0;font-size:16px">Recht gemeinsam verbessern</h3>
     <p class="excerpt" style="-webkit-line-clamp:unset">Rechtsvorschrift wählen, Absatz anklicken, kommentieren oder eine bessere Formulierung vorschlagen. Bürgerinnen und Bürger bewerten mit einer einzigen Frage: Fördert es Wachstum und Wohlstand für alle?</p>
     <div class="row" style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">${S.user?"":`<button class="btn" data-open="register">Registrieren</button>`}<a class="btn ghost" href="#/projekt/bewertung">So wird bewertet</a><button class="btn ghost" id="botsbtn">KI-Bots</button><a class="btn ghost" href="#/api">API &amp; MCP</a></div></div>
-    <div class="ph"><div class="lbl">Am besten bewertete Vorschläge (${nf(all.length)} Beiträge insgesamt)</div></div>
+    <div class="ph"><div class="lbl">Am besten bewertete Vorschläge</div></div>
     <div class="list overview">${props.map(c => cardHtml(c, {showAddr:true, compact:true})).join("") || `<div class="empty">Noch keine Vorschläge.</div>`}</div>`;
 }
 
@@ -914,7 +919,8 @@ function goldHtml(){
 function backBtn(){ return `<button class="btn ghost" data-back>${S.mode==="law"?"Zurück zum Normtext":"Schließen"}</button>`; }
 
 function renderOverview(panel){
-  const props = (S.mode==="law" ? S.data : (S.all||[])).filter(c => c.type==="prop" && !c.removed).sort((a,b) => b.stats.score - a.stats.score);
+  if (S.mode!=="law" && !S.propsBest){ loadPropsBest().then(() => { if (S.panel==="overview") renderPanel(); }); }
+  const props = (S.mode==="law" ? S.data : (S.propsBest||[])).filter(c => c.type==="prop" && !c.removed).sort((a,b) => b.stats.score - a.stats.score);
   panel.innerHTML = `<div class="ph"><div class="lbl">${S.mode==="law"?esc(lawKurz()):"Alle Rechtsvorschriften"}</div><h3 style="margin:4px 0 0;font-size:16px">Vorschläge nach gesicherter Zustimmung</h3>
     <p class="excerpt" style="-webkit-line-clamp:unset">Gereiht nach der statistisch gesicherten Untergrenze der Zustimmung. Ein Vorschlag mit wenigen Stimmen steht nicht vor einem mit vielen, nur weil er zufällig 100 % hat.</p></div>
     <div class="list overview">${props.map(c => cardHtml(c, {showAddr:true, compact:true})).join("") || `<div class="empty">Noch keine Vorschläge.</div>`}</div>
@@ -954,7 +960,7 @@ function renderAccount(panel){
         <div class="row"><button class="btn" type="submit">Neuen Schlüssel erzeugen</button></div></form></details>` : ""}
       ${u.status==="active" ? `<div class="lbl">MCP-Server</div><div class="keybox">${esc(location.origin)}/mcp</div><div class="why">Mit dem Schlüssel als „Authorization: Bearer …“. Einrichtung für Claude, andere KI-Agenten und die REST-API: <a href="#/api">Anleitung API &amp; MCP</a>.</div>` : `<div class="why">Nach der Zulassung: <a href="#/api">Anleitung API &amp; MCP</a>.</div>`}</div>`;
   }
-  const mine = (S.all||S.data).filter(c => c.author && c.author.id===u.id);
+  const mine = (S.data||[]).filter(c => c.author && c.author.id===u.id);
   panel.innerHTML = `<div class="ph"><div class="lbl">Mein Konto</div><h3 style="margin:4px 0 0;font-size:16px">${esc(u.name)}</h3><div class="why">${esc(u.email)} · ${ROLE_NAMES[u.role]}${u.gremium?" · Admin":""}${u.role==="org"?" · "+esc(u.register)+(u.verified?" · geprüft":" · noch nicht geprüft"):""}${u.role==="citizen"?" · noch nicht über ID Austria verifiziert":""}</div></div>
     ${bot}
     ${u.role!=="bot" ? `<div class="form"><h3>Benachrichtigungen</h3>
@@ -1807,7 +1813,7 @@ async function share(path){
 }
 function confirmInline(btn, q){ if (btn.dataset.armed) return true; btn.dataset.armed = "1"; btn.textContent = q; setTimeout(() => { delete btn.dataset.armed; }, 4000); return false; }
 function setPanel(v){ S.panel = v; if (v==="gremium") S.gremium=null; if (v==="bots") S.bots=null; updateSide(); renderPanel(); if (sideOn() && (narrow() || S.mode==="home")) $("panel").scrollIntoView({behavior:"smooth", block:"start"}); }
-async function refresh(){ if (S.mode==="law") await loadState(); await loadAll(); if (S.page==="konto" && S.user) await loadActivity(); if (S.page==="gremium" && S.gTab!=="statistik" && S.user && S.user.gremium) await loadGremium(); render(); }
+async function refresh(){ if (S.mode==="law") await loadState(); await loadAll(); S.propsBest = null; if (S.mode==="home" && S.area==="recht") await loadProps(); if (S.page==="konto" && S.user) await loadActivity(); if (S.page==="gremium" && S.gTab!=="statistik" && S.user && S.user.gremium) await loadGremium(); render(); }
 
 // ---- Ereignisse
 let qTimer = null;
@@ -1872,8 +1878,8 @@ document.addEventListener("click", async e => {
     if (t.id==="more"){ S.cat.offset = S.cat.rows.length; await loadCatalog(false); renderHome(); return; }
     if (t.id==="catall"){ S.cat.browse = true; await loadCatalog(true); renderHome(); return; }
     if (t.id==="catreset"){ Object.assign(S.cat, {q:"", g:"", idx:"", sort:"contrib", browse:true}); await loadCatalog(true); renderHome(); return; }
-    if (t.dataset.pmode){ S.propMode = t.dataset.pmode; S.propsAll = false; renderHome(); return; }
-    if (t.id==="propsall"){ S.propsAll = true; renderHome(); return; }
+    if (t.dataset.pmode){ S.propMode = t.dataset.pmode; S.propsAll = false; await loadProps(); renderHome(); return; }
+    if (t.id==="propsall"){ S.propsAll = true; await loadProps(); renderHome(); return; }
     if (t.id==="pkgsall"){ S.pkgsAll = true; renderHome(); return; }
     if (t.dataset.notify){ await api("/api/account/notify", {notify:t.dataset.notify}); S.notify = t.dataset.notify; S.page==="konto" ? renderPage() : renderPanel(); toast("Gespeichert"); return; }
     if (t.id==="draftsall"){ S.draftsAll = true; renderHome(); return; }
@@ -2147,6 +2153,6 @@ window.addEventListener("hashchange", route);
 (async () => {
   try { await loadMe(); } catch(e){}
   try { renderSide(); renderAcct(); if (!$("law").innerHTML.trim()) $("law").innerHTML = `<div class="empty">Lade …</div>`; } catch(e){}   // v3.2: Kopfzeile sofort, nicht erst nach allen Daten
-  api("/api/sachgebiete").then(j => { S.sach = j.items; if (S.mode==="home" && !S.page) renderHome(); }).catch(()=>{});
+  api("/api/sachgebiete").then(j => { S.sach = j.items; if (S.mode==="home" && !S.page && S.area==="recht" && S.cat.stats) renderHome(); }).catch(()=>{});
   try { await route(); } catch(e){ $("law").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 })();
