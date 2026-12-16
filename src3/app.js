@@ -10,7 +10,7 @@ const PILOT = "10007517";
 const LEGAL = {name:"Christoph Pramhofer", ort:"Wien", mail:"christoph.pramhofer@neos.eu", stand:"9. November 2026"};
 
 let S = { user:null, mode:"home", panel:"default", page:null, resetToken:null,
-  cat:{q:"", g:"", idx:"", sort:"", rows:[], total:0, stats:null, offset:0}, sach:null,
+  cat:{q:"", g:"", idx:"", sort:"contrib", rows:[], total:0, stats:null, offset:0, browse:true}, sach:null,
   gnr:null, law:null, norms:[], pid:null, texts:{}, sel:null, w:null, tocq:"",
   data:[], myRatings:{}, myPairs:new Set(), all:null,
   showBots:true, filter:"all", compare:false, formType:"com", gremium:null, bots:null, authMode:"login", regRole:"citizen" };
@@ -141,7 +141,7 @@ async function route(){
     if (S.gnr !== p[1]) await openLaw(p[1]);
     if (!S.law) return;
     const first = (S.norms.find(n => n.label!=="§ 0") || S.norms[0] || {}).pid;
-    if (["beitraege","codierung","befunde","verweise"].includes(p[3])){ S.ptab = p[3]; S.ptabKeep = true; p.length = 3; }   // v3: Reiter als Adresse
+    if (["beitraege","codierung","befunde","verweise"].includes(p[3])){ S.ptab = p[3]==="beitraege" ? "text" : p[3]; if (p[3]==="beitraege") S.pscope = "para"; S.ptabKeep = true; p.length = 3; }   // v3: Reiter als Adresse
     const pid = p[2]==="gesetz" ? first : (p[2] || first);
     if (pid) await openNorm(pid, p.length > 3 ? p.join("/").replace(/^g\//,"") : null);
     else render();
@@ -217,7 +217,10 @@ async function openLaw(gnr){
     const j = await api("/api/law?gnr="+gnr);
     S.law = j.law; S.norms = j.norms; await loadState();
     schedulePoll(j.loading);
-  } catch(e){ $("law").innerHTML = `<div class="empty">${esc(e.message)} <button class="linkbtn" data-home>Zur Übersicht</button></div>`; S.gnr = null; }
+  } catch(e){ const dr = /^9/.test(gnr); S.gnr = null; try { renderAcct(); renderSide(); } catch(_){}
+    $("law").innerHTML = `<div class="notfound"><h1>${dr ? "Dieser Entwurf ist gerade nicht abrufbar" : "Diese Rechtsvorschrift ist gerade nicht abrufbar"}</h1>
+      <p>${esc(e.message)} ${dr ? "Der Text wird beim Parlament abgerufen; manchmal dauert das einen Moment." : "Der Text wird aus dem RIS abgerufen; manchmal dauert das einen Moment."}</p>
+      <div class="row"><button class="btn" onclick="location.reload()">Erneut versuchen</button><a class="btn ghost" href="${dr ? "#/begutachtung" : "#/recht"}">${dr ? "Alle Entwürfe" : "Alle Rechtsvorschriften"}</a></div></div>`; }
 }
 function schedulePoll(loading){
   clearTimeout(pollTimer);
@@ -553,7 +556,7 @@ function renderStakeholder(){
     <ul class="shlist">${k.statements.map(x => `<li>
       <div><a class="paddr" href="${x.contributions ? "#/debatte/"+x.gnr : "#/g/"+x.gnr}">${esc(x.draft||x.gnr)}</a></div>
       <div class="why"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.statement)}</a> · ${fmtIso(x.date)}${x.unit?` · ${esc(x.unit)}`:""}</div>
-      <div class="why">${x.contributions ? `${x.contributions} ${x.contributions===1?"Beitrag":"Beiträge"} erfasst${Object.keys(x.stances).length ? ": "+Object.entries(x.stances).map(([s_,n]) => `${n} ${ST[s_]}`).join(", ") : ""}` : "Noch nicht auf der Plattform erfasst"}</div>
+      <div class="why">${x.contributions ? `${x.contributions} ${x.contributions===1?"Beitrag":"Beiträge"} erfasst${Object.keys(x.stances).length ? ": "+Object.entries(x.stances).map(([s_,n]) => `${n} ${ST[s_]}`).join(", ") : ""}` : ""}</div>
       ${x.issues.length ? `<div class="chips">${x.issues.map(i => `<span class="chip static">${esc(i)}</span>`).join("")}</div>` : ""}
       ${x.items && x.items.length ? `<details class="shitems"${k.statements.length===1?" open":""}><summary>${x.items.length===1?"Den Beitrag":`Alle ${x.items.length} Beiträge`} ansehen</summary><ol>
         ${x.items.map(it => `<li><div class="shi-head"><a class="dplace" href="#/g/${esc(it.key)}">${esc(it.place.replace(/^\S+\/ME\s+/, "").replace(/:$/, ""))}</a>
@@ -577,17 +580,16 @@ function renderRecht(){
     <section class="hblock" id="home-laws" aria-labelledby="h-laws">
       <div class="lbl">Bundesrecht, geltende Fassung</div>
       <h2 class="cath" id="h-laws">${syncing ? "Der Katalog wird aus dem RIS geladen …" : `${nf(st.laws)} Rechtsvorschriften. ${nf(st.norms)} Normen.`}</h2>
-      <div class="gstats">${GROUPS.slice(1).map(([k,l]) => `<button class="gstat ${c.g===k?"on":""}" data-g="${k}" aria-pressed="${c.g===k}"><b>${nf(st.groups[k])}</b><span>${l}</span></button>`).join("")}</div>
       <div class="filters">
         <input id="catq" type="search" placeholder="Suchen: Titel, Abkürzung, Änderungsgesetz oder BGBl-Nummer" value="${esc(c.q)}" aria-label="Rechtsvorschrift suchen">
-        <div class="seg" role="group" aria-label="Art">${GROUPS.map(([k,l]) => `<button data-g="${k}" aria-pressed="${c.g===k}">${l}</button>`).join("")}</div>
+        <div class="seg" role="group" aria-label="Art">${GROUPS.map(([k,l]) => `<button data-g="${k}" aria-pressed="${c.g===k}">${l}${k && st.groups[k] ? ` <span class="n">${nf(st.groups[k])}</span>` : ""}</button>`).join("")}</div>
         <div class="selrow">
           <select id="catsort" aria-label="Sortierung"><option value="">A–Z</option><option value="contrib" ${c.sort==="contrib"?"selected":""}>Meiste Beiträge</option><option value="norms" ${c.sort==="norms"?"selected":""}>Meiste Normen</option><option value="new" ${c.sort==="new"?"selected":""}>Zuletzt in Kraft getreten</option><option value="changes" ${c.sort==="changes"?"selected":""}>Am häufigsten geändert</option><option value="old" ${c.sort==="old"?"selected":""}>Älteste Stammfassung</option><option value="eu" ${c.sort==="eu"?"selected":""}>Meiste EU-Bezüge</option></select>
           <select id="catidx" aria-label="Sachgebiet"><option value="">Alle Sachgebiete</option>${(S.sach||[]).map(x => `<option value="${esc(x.idx)}" ${c.idx===x.idx?"selected":""}>${esc(x.idx)} (${x.n})</option>`).join("")}</select>
         </div>
       </div>
       ${filtering ? `
-        <div class="listhead"><span class="why">${syncing ? "Bitte in einer Minute neu laden." : `${nf(c.total)} Treffer${c.idx?` im Sachgebiet ${esc(c.idx)}`:""}`}</span><button class="linkbtn" id="catreset">Zurücksetzen</button></div>
+        <div class="listhead"><span class="why">${syncing ? "Bitte in einer Minute neu laden." : `${nf(c.total)} Treffer${c.idx?` im Sachgebiet ${esc(c.idx)}`:""}`}</span>${c.q || c.g || c.idx ? `<button class="linkbtn" id="catreset">Filter zurücksetzen</button>` : ""}</div>
         ${!c.total && c.q ? `<p class="why">Keine Rechtsvorschrift trägt „${esc(c.q)}“ im Titel oder in der Abkürzung.</p>` : ""}
         ${actsHtml()}
         <ol class="laws">${c.rows.map(lawRow).join("")}</ol>
@@ -1868,7 +1870,7 @@ document.addEventListener("click", async e => {
     if (t.dataset.g!==undefined && S.mode==="home"){ S.cat.g = t.dataset.g; await loadCatalog(true); renderHome(); return; }
     if (t.id==="more"){ S.cat.offset = S.cat.rows.length; await loadCatalog(false); renderHome(); return; }
     if (t.id==="catall"){ S.cat.browse = true; await loadCatalog(true); renderHome(); return; }
-    if (t.id==="catreset"){ Object.assign(S.cat, {q:"", g:"", idx:"", sort:"", browse:false}); await loadCatalog(true); renderHome(); return; }
+    if (t.id==="catreset"){ Object.assign(S.cat, {q:"", g:"", idx:"", sort:"contrib", browse:true}); await loadCatalog(true); renderHome(); return; }
     if (t.dataset.pmode){ S.propMode = t.dataset.pmode; S.propsAll = false; renderHome(); return; }
     if (t.id==="propsall"){ S.propsAll = true; renderHome(); return; }
     if (t.id==="pkgsall"){ S.pkgsAll = true; renderHome(); return; }
@@ -2143,6 +2145,6 @@ document.addEventListener("mouseup", () => setTimeout(() => {
 window.addEventListener("hashchange", route);
 (async () => {
   try { await loadMe(); } catch(e){}
-  api("/api/sachgebiete").then(j => { S.sach = j.items; if (S.mode==="home") renderHome(); }).catch(()=>{});
+  api("/api/sachgebiete").then(j => { S.sach = j.items; if (S.mode==="home" && !S.page) renderHome(); }).catch(()=>{});
   try { await route(); } catch(e){ $("law").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 })();

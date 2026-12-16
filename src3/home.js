@@ -2,7 +2,7 @@
 function renderHub(){
   const st = S.cat.stats || {}, dr = (S.drafts || []).filter(d => d.active).sort((a,b) => (a.deadline||"").localeCompare(b.deadline||""));
   const lc = S.lcov || {};
-  if (!S.mosaic) api("/api/mosaic").then(j => { S.mosaic = j; if (S.mode==="home" && !S.page && S.area==="home") drawMosaic(); }).catch(() => {});
+  if (!S.mosaic) api("/api/mosaic").then(j => { S.mosaic = j; if (S.mode==="home" && !S.page && S.area==="home") renderHub(); }).catch(() => {});
   if (!S.homeFind) api("/api/lean/findings?sort=new&limit=4").then(j => { S.homeFind = j.findings; if (S.mode==="home" && !S.page && S.area==="home") renderHub(); }).catch(() => { S.homeFind = []; });
   const m = (S.mosaic||{}).counts || {};
   $("law").innerHTML = `<div class="home">
@@ -12,6 +12,12 @@ function renderHub(){
       <form class="hubsearch" id="hubsearch" role="search"><label class="sr" for="hubq">Rechtsvorschrift suchen</label>
         <input id="hubq" type="search" placeholder="Titel, Abkürzung oder BGBl-Nummer, etwa ABGB oder Gewerbeordnung"><button class="btn" type="submit">Suchen</button></form>
     </section>
+    <section class="hhow"><h2 class="sr">So machen Sie mit</h2>
+      <ol class="steps">
+        <li><b>Lesen</b><span>Rechtsvorschrift oder Entwurf wählen, Absatz anklicken oder Wörter markieren.</span></li>
+        <li><b>Vorschlagen</b><span>Kommentar schreiben oder besseren Wortlaut vorschlagen, mit Begründung.</span></li>
+        <li><b>Bewerten</b><span>Eine Frage für alle: Fördert es Wachstum und Wohlstand für alle?</span></li>
+      </ol></section>
     <section class="mosaic" aria-labelledby="mosh"><h2 id="mosh" class="sr">Das Bundesrecht in Quadraten</h2>
       <canvas id="mosaic" role="img" aria-label="Jedes Quadrat ist eine Rechtsvorschrift, nach Sachgebiet geordnet. Eingefärbt sind Vorschriften mit Beiträgen, mit Codierung und mit Befunden."></canvas>
       <div class="moslegend"><span><i class="m0"></i>jede Rechtsvorschrift ein Quadrat, nach Sachgebiet geordnet</span><span><i class="m1"></i>mit Beiträgen <b>${nf(m.with_contributions||0)}</b></span><span><i class="m2"></i>codiert <b>${nf(m.coded||0)}</b></span><span><i class="m3"></i>mit Befund <b>${nf(m.with_findings||0)}</b></span></div>
@@ -29,13 +35,7 @@ function renderHub(){
         <p>Begutachtungs-Check für jeden Entwurf, Entrümpelung mit Beweis, Gold-Plating, Testfälle für den Vollzug.</p>
         <a class="linkbtn" href="#/werkstatt">Zur Werkstatt</a></section>
     </div>
-    <section class="hhow"><h2>So machen Sie mit</h2>
-      <ol class="steps">
-        <li><b>Lesen</b><span>Rechtsvorschrift oder Entwurf wählen, Absatz anklicken oder Wörter markieren.</span></li>
-        <li><b>Vorschlagen</b><span>Kommentar schreiben oder besseren Wortlaut vorschlagen, mit Begründung.</span></li>
-        <li><b>Bewerten</b><span>Eine Frage für alle: Fördert es Wachstum und Wohlstand für alle?</span></li>
-      </ol>
-      <p class="why"><a href="#/projekt">Mehr über das Projekt</a></p></section>
+
   </div>`;
   drawMosaic();
 }

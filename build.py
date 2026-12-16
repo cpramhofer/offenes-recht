@@ -30,7 +30,7 @@ if os.path.isdir(S3):
         fam = {"jost": "Jost", "spectral": "Spectral"}[parts[0]]
         faces3.append("@font-face{font-family:'%s';font-style:%s;font-weight:%s;font-display:swap;src:url(data:font/woff2;base64,%s) format('woff2')}"
                       % (fam, parts[3], parts[2], base64.b64encode(open(f, "rb").read()).decode()))
-    js3 = "".join(r3(p) + "\n" for p in ("app.js", "lac.js", "para.js", "werk.js", "home.js", "lists.js", "panel.js", "shell.js") if os.path.isfile(os.path.join(S3, p)))
+    js3 = "".join(r3(p) + "\n" for p in ("app.js", "lac.js", "para.js", "werk.js", "home.js", "lists.js", "panel.js", "shell.js", "v31.js") if os.path.isfile(os.path.join(S3, p)))
     html3 = (r3("head.html") + "<style>\n" + "\n".join(faces3) + "\n</style>\n<style>\n" + r3("legacy.css") + "\n" + r3("theme.css") + "</style>\n" + r3("body.html") +
              "<script>\n" + js3 + "</script>\n</body></html>\n")
     open(os.path.join(H, "static", "v3.html"), "w", encoding="utf-8").write(html3)

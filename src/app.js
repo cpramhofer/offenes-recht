@@ -2134,6 +2134,6 @@ document.addEventListener("mouseup", () => setTimeout(() => {
 window.addEventListener("hashchange", route);
 (async () => {
   try { await loadMe(); } catch(e){}
-  api("/api/sachgebiete").then(j => { S.sach = j.items; if (S.mode==="home") renderHome(); }).catch(()=>{});
+  api("/api/sachgebiete").then(j => { S.sach = j.items; if (S.mode==="home" && !S.page) renderHome(); }).catch(()=>{});
   try { await route(); } catch(e){ $("law").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 })();

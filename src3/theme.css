@@ -435,3 +435,80 @@ select{appearance:none;-webkit-appearance:none;border:1px solid var(--line);bord
 .rate2 button[disabled]{color:var(--muted);cursor:default}
 .rate2 .note{color:var(--muted);font-size:12.5px;width:100%}
 .rate2 .rq{width:100%;margin:0 0 2px}.compose.open .form .vfy{font-size:13px}
+
+/* ===================== v3.1 ===================== */
+/* Farbe trägt Bedeutung: keine Zierquadrate in der Navigation, Werkstatt-Liste in Tinte */
+.mainnav a[data-area="code"]::before,.mainnav a[data-area="werkstatt"]::before{content:none}
+.wlist .wl::before{background:var(--ink)}
+/* Ein Linkstil: Tinte, dezent unterstrichen; Rot bleibt Fristen, Befunden und der Markierung vorbehalten */
+a,.legal a,.lawhead a,label.consent a,.linkbtn{color:var(--ink);text-decoration-color:color-mix(in srgb,currentColor 35%,transparent);text-underline-offset:3px}
+a:hover,.linkbtn:hover{text-decoration-color:currentColor}
+.linkbtn.subtle{color:var(--muted)}
+.addr,.pcard .paddr,.debatte .dplace,.stakeholder .dplace{font-family:var(--f-ui);font-size:13.5px;color:var(--ink);font-weight:500}
+ol.laws .abk{color:var(--muted);font-weight:500}
+/* Einheitliche Seitentitel */
+.areahead h1,main .legal h1,main .doc h1,.notfound h1{font-size:clamp(28px,3.4vw,40px)!important;line-height:1.12;font-weight:500;margin:6px 0 10px;letter-spacing:0}
+.hblock > .lbl{display:none}
+/* Startseite: eine Suche je Bildschirm; die drei Schritte direkt unter der Einleitung */
+body[data-home="1"] .topsearch{visibility:hidden}
+.hhow{margin:0 0 26px;border-top:0;padding-top:0}
+.hhow .steps{margin:0}
+.hhow .steps li b{font-size:16px}
+.hhow .steps li span{font-size:14.5px}
+/* Katalog: Typ-Auswahl mit Anzahl */
+.seg button .n{font-size:12px;color:var(--muted);margin-left:4px}
+.seg button[aria-pressed="true"] .n{color:inherit;opacity:.75}
+/* Vorschläge im Katalog als gleiche Karte */
+.pgrid > .card{border:1px solid var(--rule);padding:14px 16px;background:var(--paper)}
+.pgrid > .card .addr{display:inline-block;margin:2px 0 6px}
+/* Paragraph: Umfangsschalter in der Seitenleiste */
+.bhead{flex-wrap:wrap}
+.scope{display:inline-flex;border:1px solid var(--line)}
+.scope button{background:none;border:0;padding:4px 10px;font:inherit;font-size:13.5px;color:var(--muted);cursor:pointer}
+.scope button + button{border-left:1px solid var(--line)}
+.scope button span{font-size:12px;margin-left:2px}
+.scope button[aria-pressed="true"]{background:var(--ink);color:var(--paper)}
+.ftabs{padding:0 14px 6px;flex-wrap:wrap;align-items:center}
+.ftabs .botchk{display:inline-flex;gap:6px;align-items:center;padding:0 0 0 10px;margin-left:auto}
+/* Inhaltsverzeichnis: Legende */
+.toclegend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12.5px;color:var(--muted);margin:6px 0 4px}
+.toclegend > span{display:inline-flex;align-items:center;gap:5px}
+.toclegend .sq{display:inline-flex}
+.toclegend .sq i{margin:0}
+/* Fehlerseite */
+.notfound{max-width:640px;padding:20px 0}
+.notfound .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+/* Debatte ohne Beiträge */
+.debempty{background:var(--tint);padding:22px 24px;margin:18px 0;max-width:760px}
+.debempty h2{font-size:20px;margin:0 0 8px}
+.debempty p{margin:0 0 14px;max-width:62ch}
+.debempty .row{display:flex;gap:8px;flex-wrap:wrap}
+/* Handy */
+@media (max-width:900px){
+  .ptabs{flex-wrap:nowrap!important;overflow-x:auto;scrollbar-width:none}
+  .ptabs::-webkit-scrollbar{display:none}
+  .ptabs button{white-space:nowrap;flex:0 0 auto}
+}
+@media (max-width:520px){
+  .brand{white-space:nowrap}
+  .brand b{font-size:17px}
+  #acct .btn{padding:6px 10px;font-size:13.5px}
+  header.top{gap:8px}
+}
+.addr.linkbtn{color:var(--ink);text-decoration:underline;text-decoration-color:var(--line)}
+.hblock ol.laws{max-height:none;overflow:visible}
+a.btn,.legal a.btn{color:var(--paper);text-decoration:none}
+a.btn.ghost,.legal a.btn.ghost{color:var(--ink);text-decoration:none}
+.debatte .kmeta{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.notfound{margin:0 auto}
+@media (max-width:900px){
+  body[data-law="1"][data-sidecol="1"] .shell{grid-template-columns:minmax(0,1fr)}
+  body[data-law="1"][data-sidecol="1"] aside.side{padding:0}
+  body[data-law="1"] .sidetoggle{display:block;width:100%;margin:0;padding:12px 16px!important;text-align:left;text-decoration:none;color:var(--ink);font-size:15px;background:var(--tint)}
+  body[data-law="1"] .sidetoggle::after{content:" ▾";color:var(--muted)}
+  body[data-law="1"][data-sidecol="0"] .sidetoggle::after{content:" ▴"}
+}
+@media (max-width:440px){
+  #regbtn{display:none}
+  .brand b{font-size:16.5px}
+}
