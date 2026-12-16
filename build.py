@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Baut static/index.html aus head.html, src/extra.css, src/body.html und src/app.js."""
+"""Baut static/index.html (v3, Quellordner src3) und zum Vergleich static/v2.html (alte Oberfläche, Quellordner src; wird nicht ausgeliefert)."""
 import os
 H = os.path.dirname(os.path.abspath(__file__))
 r = lambda p: open(os.path.join(H, p), encoding="utf-8").read()
@@ -17,10 +17,10 @@ fontcss = "<style>\n" + "\n".join(faces) + "\n</style>\n"
 html = (head + fontcss + "<style>\n" + r("src/extra.css") + "</style>\n" + r("src/body.html") +
         "<script>\n" + r("src/app.js") + "\n" + r("src/lac.js") + "</script>\n</body></html>\n")
 os.makedirs(os.path.join(H, "static"), exist_ok=True)
-open(os.path.join(H, "static", "index.html"), "w", encoding="utf-8").write(html)
-print("static/index.html", len(html), "Bytes")
+open(os.path.join(H, "static", "v2.html"), "w", encoding="utf-8").write(html)
+print("static/v2.html", len(html), "Bytes")
 
-# ---- v3 (Vorschau unter /v3): eigener Quellordner src3, eigene Schriften (Jost, Spectral; SIL OFL)
+# ---- v3 (seit 16.12.2026 die Hauptoberfläche): eigener Quellordner src3, eigene Schriften (Jost, Spectral; SIL OFL)
 S3 = os.path.join(H, "src3")
 if os.path.isdir(S3):
     r3 = lambda p: open(os.path.join(S3, p), encoding="utf-8").read()
@@ -33,5 +33,5 @@ if os.path.isdir(S3):
     js3 = "".join(r3(p) + "\n" for p in ("app.js", "lac.js", "para.js", "werk.js", "home.js", "lists.js", "panel.js", "shell.js", "v31.js") if os.path.isfile(os.path.join(S3, p)))
     html3 = (r3("head.html") + "<style>\n" + "\n".join(faces3) + "\n</style>\n<style>\n" + r3("legacy.css") + "\n" + r3("theme.css") + "</style>\n" + r3("body.html") +
              "<script>\n" + js3 + "</script>\n</body></html>\n")
-    open(os.path.join(H, "static", "v3.html"), "w", encoding="utf-8").write(html3)
-    print("static/v3.html", len(html3), "Bytes")
+    open(os.path.join(H, "static", "index.html"), "w", encoding="utf-8").write(html3)
+    print("static/index.html", len(html3), "Bytes")

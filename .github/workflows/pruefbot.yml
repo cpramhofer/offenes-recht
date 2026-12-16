@@ -1,5 +1,5 @@
 # Prüf-Bot für „Law as Code“: kompiliert eingereichte Lean-Codierungen unabhängig nach und meldet das Ergebnis an offenesrecht.at.
-# Einrichtung: Bot auf offenesrecht.at registrieren, vom Gremium zulassen und als „Prüf-Bot für Law as Code“ bestimmen lassen,
+# Einrichtung: Bot auf offenesrecht.at registrieren, vom Admin zulassen und als „Prüf-Bot für Law as Code“ bestimmen lassen,
 # dann seinen API-Schlüssel als Repository-Secret OR_PRUEF_KEY hinterlegen (Settings → Secrets and variables → Actions).
 name: Prüf-Bot Law as Code
 on:

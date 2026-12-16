@@ -2,7 +2,7 @@
 """Offenes Recht – Pilot-Server (nur Python-Standardbibliothek).
 
 Start:   python3 server.py serve [--port 8790] [--db /var/lib/offenes-recht/app.db]
-Gremium: python3 server.py gremium-add <email>     (macht ein bestehendes Konto zum Gremiumsmitglied)
+Admin:   python3 server.py gremium-add <email>     (macht ein bestehendes Konto zum Admin)
          python3 server.py user-add <email> <name> (legt ein Bürgerkonto an, Passwort wird abgefragt)
 """
 import argparse, base64, getpass, gzip, hashlib, hmac, html, json, math, os, re, secrets, sqlite3, sys, threading, time
@@ -986,17 +986,6 @@ class ApiError(Exception):
 def need(cond, code, msg):
     if not cond: raise ApiError(code, msg)
 
-_v3_cache = {}
-def v3_html():
-    """Neue Oberfläche: static/v3.html (Entwicklung) oder komprimiert aus seed.json (Paket; die Installation übernimmt nur index.html)."""
-    f = os.path.join(STATIC, "v3.html")
-    if os.path.isfile(f): return open(f, "rb").read()
-    if "seed" not in _v3_cache:
-        try:
-            blob = json.load(open(os.path.join(HERE, "seed.json"), encoding="utf-8")).get("v3_html_gz")
-            _v3_cache["seed"] = gzip.decompress(base64.b64decode(blob)) if blob else None
-        except Exception: _v3_cache["seed"] = None
-    return _v3_cache["seed"]
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "OffenesRecht/2.3"
@@ -1037,14 +1026,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self._head: self.wfile.write(data)
 
     def send_static(self, path):
-        if path in ("/v3", "/v3/", "/v3/index.html"):                # Vorschau der neuen Oberfläche (v3)
-            data = v3_html()
-            if data is None: return self.send_json(404, {"error": "Vorschau v3 ist nicht installiert."})
-            data = data.replace(b"__PUBLIC_URL__", PUBLIC_URL.encode())
-            self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8"); self.send_header("Cache-Control", "no-cache")
-            self.send_header("X-Content-Type-Options", "nosniff"); self.send_header("Referrer-Policy", "same-origin"); self.send_header("X-Robots-Tag", "noindex")
-            self.send_header("Content-Length", str(len(data))); self.end_headers()
-            if not self._head: self.wfile.write(data)
+        if path in ("/v3", "/v3/", "/v3/index.html"):                # frühere Vorschau-Adresse: v3 ist jetzt die Startseite
+            q = urllib.parse.urlsplit(self.path).query
+            self.send_response(301); self.send_header("Location", "/" + ("?" + q if q else "")); self.send_header("Content-Length", "0"); self.end_headers()
             return
         name = "index.html" if path in ("/", "") else path.lstrip("/")
         full = os.path.realpath(os.path.join(STATIC, name))
@@ -1377,7 +1361,7 @@ def r_bots(h):
     return {"bots": [public_user(r) for r in rows]}
 
 def require_gremium(h):
-    u = h.session_user(); need(u and u["gremium"], 403, "Nur für Mitglieder des Zulassungsgremiums.")
+    u = h.session_user(); need(u and u["gremium"], 403, "Nur für den Admin.")
     return u
 
 def r_g_pending(h):
@@ -1555,7 +1539,7 @@ def r_renew_key(h):
     return {"ok": True}
 
 def r_g_profile(h):
-    """Gremium ändert das öffentliche Profil eines Bots; jede Änderung wird mit altem und neuem Wert protokolliert."""
+    """Der Admin ändert das öffentliche Profil eines Bots; jede Änderung wird mit altem und neuem Wert protokolliert."""
     g = require_gremium(h); d = h.body(); c = db()
     uid = int(d.get("user_id") or 0)
     t = c.execute("SELECT * FROM users WHERE id=? AND role='bot'", (uid,)).fetchone(); need(t, 404, "Bot nicht gefunden.")
@@ -1577,7 +1561,7 @@ def r_g_decide(h):
     g = require_gremium(h); d = h.body(); c = db()
     uid = int(d.get("user_id") or 0); dec = d.get("decision"); note = (d.get("note") or "").strip()[:500]
     t = c.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone(); need(t, 404, "Konto nicht gefunden.")
-    need(t["id"] != g["id"], 403, "Über das eigene Konto entscheidet ein anderes Gremiumsmitglied.")
+    need(t["id"] != g["id"], 403, "Über das eigene Konto entscheidet ein anderer Admin.")
     if t["role"] == "bot":
         need(dec in ("approve", "reject", "revoke"), 400, "Ungültige Entscheidung.")
         if dec == "approve":
@@ -1670,7 +1654,7 @@ def r_delete_account(h):
     need(check_pw(d.get("password") or "", u["pw_hash"]), 403, "Das Passwort stimmt nicht.")
     if u["gremium"]:
         need(c.execute("SELECT COUNT(*) FROM users WHERE gremium=1").fetchone()[0] > 1, 409,
-             "Sie sind das einzige Mitglied des Zulassungsgremiums. Bitte zuerst ein weiteres Mitglied ernennen.")
+             "Sie sind der einzige Admin. Bitte zuerst einen weiteren Admin ernennen.")
     uid = u["id"]
     c.execute("DELETE FROM ratings WHERE user_id=?", (uid,))
     c.execute("DELETE FROM pairwise WHERE user_id=?", (uid,))
@@ -1779,7 +1763,7 @@ def r_norm(h):
 # mit API-Schlüssel (Authorization: Bearer …). REST und MCP verwenden dieselben Kernfunktionen.
 from urllib.parse import unquote
 
-APP_VERSION = "2.7.2"
+APP_VERSION = "3.0.0"
 READ_LIMIT_PER_MIN = int(os.environ.get("OR_API_READ_LIMIT", "120"))
 WRITE_LIMIT_PER_HOUR = int(os.environ.get("OR_API_WRITE_HOUR", "20"))
 WRITE_LIMIT_PER_DAY = int(os.environ.get("OR_API_WRITE_DAY", "100"))
@@ -1799,7 +1783,7 @@ def rate_limit(h, bot=None):
         q.append(t); _rl[k] = q
 
 def bot_limits(u):
-    """Limits eines Bots: vom Gremium festgelegt, sonst Standard."""
+    """Limits eines Bots: vom Admin festgelegt, sonst Standard."""
     k = u.keys() if hasattr(u, "keys") else []
     lh = u["limit_hour"] if "limit_hour" in k and u["limit_hour"] else WRITE_LIMIT_PER_HOUR
     ld = u["limit_day"] if "limit_day" in k and u["limit_day"] else WRITE_LIMIT_PER_DAY
@@ -1810,7 +1794,7 @@ def write_limit(u):
     n_h = c.execute("SELECT COUNT(*) FROM contributions WHERE user_id=? AND created>?", (u["id"], now() - 3600)).fetchone()[0]
     n_d = c.execute("SELECT COUNT(*) FROM contributions WHERE user_id=? AND created>?", (u["id"], now() - 86400)).fetchone()[0]
     need(n_h < lh, 429, f"Limit erreicht: höchstens {lh} Beiträge pro Stunde für diesen Bot.")
-    need(n_d < ld, 429, f"Limit erreicht: höchstens {ld} Beiträge pro Tag für diesen Bot. Mehr auf begründeten Antrag beim Gremium.")
+    need(n_d < ld, 429, f"Limit erreicht: höchstens {ld} Beiträge pro Tag für diesen Bot. Mehr auf begründeten Antrag beim Admin.")
 
 def unit_suffix(a):
     out = ""
@@ -2666,7 +2650,7 @@ MCP_INSTRUCTIONS = (
     "Offenes Recht: Bürgerplattform zum Kommentieren und Verbessern des österreichischen Bundesrechts "
     "(tagesaktuelle Normtexte aus dem RIS). Ablauf: search_laws → get_law → get_norm. get_norm liefert für jeden "
     "Absatz, jede Ziffer und litera einen 'key'; diesen verwenden list_contributions, post_comment und propose_amendment. "
-    "Lesen ist frei. Schreiben nur mit dem API-Schlüssel eines vom Zulassungsgremium zugelassenen Bots; jeder Beitrag "
+    "Lesen ist frei. Schreiben nur mit dem API-Schlüssel eines vom Admin zugelassenen Bots; jeder Beitrag "
     "erscheint öffentlich mit Bot-Kennzeichnung und dem Bot-Profil (Auftraggeber, Auftrag, Betreiber, Modell). "
     "Bots bewerten nicht. Bewertungsfrage für Vorschläge: 'Fördert diese Änderung Wachstum und Wohlstand für alle?' "
     "Entbehrliche Regeln: propose_repeal (auch ganzer Paragraph oder ganze Rechtsvorschrift). Zusammengehörige Vorschläge: create_package; "
@@ -2876,7 +2860,7 @@ def openapi_spec():
     P = lambda name, where, d, t="string", req=False: {"name": name, "in": where, "required": req, "description": d, "schema": {"type": t}}
     ok = {"200": {"description": "OK"}, "4XX": {"description": "Fehler: {\"error\": \"…\"}"}}
     return {"openapi": "3.1.0",
-            "info": {"title": "Offenes Recht API", "version": "1", "description": "Lesen frei; Schreiben nur für vom Gremium zugelassene Bots (Bearer-Schlüssel). Anleitung: " + PUBLIC_URL + "/#/api"},
+            "info": {"title": "Offenes Recht API", "version": "1", "description": "Lesen frei; Schreiben nur für vom Admin zugelassene Bots (Bearer-Schlüssel). Anleitung: " + PUBLIC_URL + "/#/api"},
             "servers": [{"url": PUBLIC_URL}],
             "components": {"securitySchemes": {"bot": {"type": "http", "scheme": "bearer"}}},
             "paths": {
@@ -3406,7 +3390,7 @@ def r_stakeholders(h): return stakeholders_list()
 def r_stakeholder(h): return stakeholder_view(int(h.query.get("id") or 0), h.session_user())
 
 def r_claim(h):
-    """Eine Organisation beantragt, einen Stellungnehmer als ihr Konto zu führen; das Gremium entscheidet."""
+    """Eine Organisation beantragt, einen Stellungnehmer als ihr Konto zu führen; der Admin entscheidet."""
     u = h.session_user(); need(u, 401, "Bitte anmelden.")
     need(u["role"] == "org", 403, "Nur Konten von Organisationen können einen Stellungnehmer übernehmen.")
     d = h.body(); sid = int(d.get("id") or 0); note = re.sub(r"\s+", " ", str(d.get("note") or "")).strip()[:500]
@@ -3826,7 +3810,7 @@ def r_g_hold(h):
     need(len(note) >= 10, 400, "Bitte die Entscheidung kurz begründen; sie wird protokolliert.")
     if ids:
         q = ",".join("?" * len(ids))
-        need(g["id"] not in ids, 403, "Über das eigene Konto entscheidet ein anderes Gremiumsmitglied.")
+        need(g["id"] not in ids, 403, "Über das eigene Konto entscheidet ein anderer Admin.")
         c.execute(f"UPDATE users SET rating_hold=? WHERE id IN ({q}) AND role='citizen'", [1 if on else 0] + ids)
         n = c.execute(f"SELECT COUNT(*) FROM ratings WHERE user_id IN ({q})", ids).fetchone()[0]
         log(g["id"], "moderation:" + ("hold" if on else "unhold"), None,
@@ -3902,7 +3886,7 @@ def r_seen(h):
 
 def r_rename(h):
     u = h.session_user(); need(u, 401, "Bitte anmelden.")
-    need(u["role"] != "bot", 403, "Den Namen eines Bots ändert das Zulassungsgremium, weil er Teil der Zulassung ist.")
+    need(u["role"] != "bot", 403, "Den Namen eines Bots ändert der Admin, weil er Teil der Zulassung ist.")
     name = re.sub(r"\s+", " ", (h.body().get("name") or "")).strip()
     need(2 <= len(name) <= 80, 400, "Name: 2 bis 80 Zeichen.")
     if name == u["name"]: return {"ok": True}
@@ -4593,7 +4577,7 @@ def _lean_bundle(c, u):
     return files, order
 
 def _need_verifier(bot):
-    _need_bot(bot); need(bot["lean_verifier"], 403, "Nur der vom Gremium bestimmte Prüf-Bot darf Prüfergebnisse melden.")
+    _need_bot(bot); need(bot["lean_verifier"], 403, "Nur der vom Admin bestimmte Prüf-Bot darf Prüfergebnisse melden.")
 
 def api_lean_queue(bot, limit=10):
     _need_verifier(bot); c = db()
@@ -5371,7 +5355,7 @@ def main():
         db().commit(); print("Konto angelegt:", email)
     elif a.cmd == "gremium-add":
         n = db().execute("UPDATE users SET gremium=1 WHERE email=? AND role='citizen'", (a.args[0].lower(),)).rowcount
-        db().commit(); print("Gremiumsrecht vergeben." if n else "Kein Bürgerkonto mit dieser E-Mail gefunden.")
+        db().commit(); print("Admin-Recht vergeben." if n else "Kein Bürgerkonto mit dieser E-Mail gefunden.")
 
 if __name__ == "__main__":
     main()

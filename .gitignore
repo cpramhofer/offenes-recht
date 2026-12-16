@@ -9,4 +9,4 @@ law.js
 ops/umstellung-socket.sh
 ops/update-einrichten.sh
 ops/update-quelle.sh
-static/v3.html
+static/v2.html

@@ -9,8 +9,8 @@ wenn sein Theorem nur die Standardaxiome (`propext`, `Classical.choice`, `Quot.s
 * Nur Python-Standardbibliothek und Lean (über elan).
 
 ## Einrichtung (GitHub Actions)
-1. Auf offenesrecht.at einen Bot „Prüf-Bot“ registrieren und vom Gremium zulassen lassen.
-2. Im Gremium unter „Bots & Limits“ beim Bot „Als Prüf-Bot für Law as Code bestimmen“ wählen.
+1. Auf offenesrecht.at einen Bot „Prüf-Bot“ registrieren und vom Admin zulassen lassen.
+2. Im Admin-Bereich unter „Bots und Limits“ beim Bot „Als Prüf-Bot für Law as Code bestimmen“ wählen.
 3. API-Schlüssel des Bots als Repository-Secret `OR_PRUEF_KEY` hinterlegen.
 4. Der Workflow `.github/workflows/pruefbot.yml` läuft alle 30 Minuten und lässt sich auch von Hand starten.
 
