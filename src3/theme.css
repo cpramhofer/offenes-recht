@@ -408,3 +408,30 @@ select{appearance:none;-webkit-appearance:none;border:1px solid var(--line);bord
 .dswitch button[aria-pressed="true"]{color:var(--ink);text-decoration:none;font-weight:500}
 [data-design="lachs"] .hhero h1{max-width:24ch}
 .pgrid .drcard{display:flex;flex-direction:column}.pgrid .drcard>.row{margin-top:auto;padding-top:6px}
+/* --- Seitenleiste zum Absatz */
+.ph2{padding:18px 20px 6px}
+.ph2 h2{font-size:22px;margin:0 0 4px}
+.ph2 .why{margin:0;font-size:13.5px}
+.compose{margin:10px 20px 16px;padding:14px 16px;background:var(--tint)}
+.compose p{margin:0 0 10px;font-size:15px}
+.compose .acts{display:flex;flex-wrap:wrap;gap:8px}
+.compose.open{background:transparent;padding:0;margin:4px 0 12px}
+.compose.open > .linkbtn{margin:0 20px 6px}
+.compose.open .form{border-top:0;padding-top:6px}
+.compose .row{display:flex;gap:8px;flex-wrap:wrap}
+.cmp2{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 20px 12px;font-size:14px}
+.bhead{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:14px 20px 6px;border-top:1px solid var(--rule)}
+.bhead h3{font-size:17px;margin:0}
+.ftabs{display:flex;gap:2px}
+.ftabs button{background:none;border:0;border-bottom:2px solid transparent;padding:4px 6px;font:inherit;font-size:14px;color:var(--muted);cursor:pointer}
+.ftabs button span{font-size:12.5px}
+.ftabs button[aria-pressed="true"]{color:var(--ink);border-bottom-color:var(--accent)}
+.botchk{display:block;padding:0 20px 8px;font-size:13px;color:var(--muted)}
+.rate2{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px;font-size:13.5px}
+.rate2 .rq{color:var(--muted);margin-right:4px}
+.rate2 button{background:none;border:1px solid var(--rule);padding:3px 10px;font:inherit;font-size:13.5px;color:var(--ink);cursor:pointer}
+.rate2 button:hover:not([disabled]){border-color:var(--ink)}
+.rate2 button[aria-pressed="true"]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.rate2 button[disabled]{color:var(--muted);cursor:default}
+.rate2 .note{color:var(--muted);font-size:12.5px;width:100%}
+.rate2 .rq{width:100%;margin:0 0 2px}.compose.open .form .vfy{font-size:13px}
