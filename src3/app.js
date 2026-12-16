@@ -2146,6 +2146,7 @@ document.addEventListener("mouseup", () => setTimeout(() => {
 window.addEventListener("hashchange", route);
 (async () => {
   try { await loadMe(); } catch(e){}
+  try { renderSide(); renderAcct(); if (!$("law").innerHTML.trim()) $("law").innerHTML = `<div class="empty">Lade …</div>`; } catch(e){}   // v3.2: Kopfzeile sofort, nicht erst nach allen Daten
   api("/api/sachgebiete").then(j => { S.sach = j.items; if (S.mode==="home" && !S.page) renderHome(); }).catch(()=>{});
   try { await route(); } catch(e){ $("law").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 })();
