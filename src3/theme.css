@@ -407,3 +407,4 @@ select{appearance:none;-webkit-appearance:none;border:1px solid var(--line);bord
 .dswitch button{background:none;border:0;padding:0 2px;font:inherit;color:var(--muted);cursor:pointer;text-decoration:underline;text-underline-offset:3px}
 .dswitch button[aria-pressed="true"]{color:var(--ink);text-decoration:none;font-weight:500}
 [data-design="lachs"] .hhero h1{max-width:24ch}
+.pgrid .drcard{display:flex;flex-direction:column}.pgrid .drcard>.row{margin-top:auto;padding-top:6px}

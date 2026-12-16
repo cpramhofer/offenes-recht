@@ -435,13 +435,13 @@ function renderBegutachtung(){
     const act = dr.filter(d => d.active), done = dr.filter(d => !d.active);
     body = `<section class="hprops" id="home-drafts" aria-labelledby="h-drafts">
       <div class="hprops-head"><h2 id="h-drafts">In Begutachtung</h2><span class="why">${act.length} ${act.length===1?"Gesetzesentwurf":"Gesetzesentwürfe"} der Ministerien. Bis zum Ende der Frist kann jede und jeder Stellung nehmen, hier Absatz für Absatz.</span></div>
-      ${act.length ? `<div class="drlist">${act.slice(0, S.draftsAll ? 99 : 9).map(draftCard).join("")}</div>
+      ${act.length ? `<div class="pgrid">${act.slice(0, S.draftsAll ? 99 : 9).map(draftCard).join("")}</div>
         ${act.length > 9 && !S.draftsAll ? `<button class="linkbtn strong" id="draftsall">Alle ${act.length} laufenden Begutachtungen</button>` : ""}` : `<div class="empty">Gerade läuft keine Begutachtung.</div>`}
       ${done.length ? `<h2 class="drsub" id="h-drafts-done">Abgeschlossen, noch nicht in Kraft <span class="why">${done.length}</span></h2>
         <p class="why drsubp">Die Begutachtung ist vorbei, das Gesetz gilt aber noch nicht: bei der Regierung, im Parlament oder kundgemacht mit späterem Inkrafttreten. Kommentare und Vorschläge sind weiter möglich.</p>
         <div class="seg drseg" role="group" aria-label="Stand">${[["","Alle"],["regierung","Bei der Regierung"],["parlament","Im Parlament"],["kundgemacht","Kundgemacht"]].map(([k,l]) => `<button data-drstage="${k}" aria-pressed="${(S.drStage||"")===k}">${l} (${k ? done.filter(d => d.stage===k).length : done.length})</button>`).join("")}</div>
         ${(() => { const sel = done.filter(d => !S.drStage || d.stage===S.drStage).sort((a,b) => (b.contributions - a.contributions) || String(b.deadline).localeCompare(String(a.deadline)));
-          return `<div class="drlist">${sel.slice(0, S.draftsDoneAll ? 999 : 9).map(draftCard).join("")}</div>
+          return `<div class="pgrid">${sel.slice(0, S.draftsDoneAll ? 999 : 9).map(draftCard).join("")}</div>
           ${sel.length > 9 && !S.draftsDoneAll ? `<button class="linkbtn strong" id="draftsdoneall">Alle ${sel.length} anzeigen</button>` : ""}`; })()}` : ""}
     </section>`;
   } else if (tab==="debatten"){
