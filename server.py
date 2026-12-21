@@ -1784,7 +1784,7 @@ def r_norm(h):
 # mit API-Schlüssel (Authorization: Bearer …). REST und MCP verwenden dieselben Kernfunktionen.
 from urllib.parse import unquote
 
-APP_VERSION = "3.1.1"
+APP_VERSION = "3.1.2"
 READ_LIMIT_PER_MIN = int(os.environ.get("OR_API_READ_LIMIT", "120"))
 WRITE_LIMIT_PER_HOUR = int(os.environ.get("OR_API_WRITE_HOUR", "20"))
 WRITE_LIMIT_PER_DAY = int(os.environ.get("OR_API_WRITE_DAY", "100"))
@@ -4693,15 +4693,28 @@ def api_lean_get_finding(fid, me=None):
     return out
 
 _lean_cache = {}
+_cov_lock = threading.Lock()
 def api_lean_coverage():
+    """Abdeckung in Zahlen. Nur eine Berechnung gleichzeitig; alle anderen Anfragen warten auf dasselbe Ergebnis."""
     hit = _lean_cache.get("cov")
     if hit and hit[0] > time.time() - 60: return hit[1]
+    with _cov_lock:
+        hit = _lean_cache.get("cov")
+        if hit and hit[0] > time.time() - 60: return hit[1]
+        return _lean_coverage_compute()
+
+def _lean_coverage_compute():
     c = db()
     norms_total = c.execute("SELECT COALESCE(SUM(n_norms),0) FROM laws WHERE tgroup!='me'").fetchone()[0]
     laws_total = c.execute("SELECT COUNT(*) FROM laws WHERE tgroup!='me'").fetchone()[0]
-    cur = c.execute("""SELECT u.* FROM lean_units u WHERE u.removed_at IS NULL AND u.status!='abgelehnt' AND u.id = (
-                         SELECT x.id FROM lean_units x WHERE x.key=u.key AND x.removed_at IS NULL AND x.status!='abgelehnt'
-                         ORDER BY CASE x.status WHEN 'ok' THEN 0 WHEN 'unvollstaendig' THEN 1 WHEN 'eingereicht' THEN 2 ELSE 3 END, x.id DESC LIMIT 1)""").fetchall()
+    # Je Stelle die maßgebliche Fassung (geprüft vor lückenhaft vor eingereicht, sonst die neueste).
+    # Nur die nötigen Spalten: früher wurde mit u.* der gesamte Lean-Code aller Einheiten in den Speicher geladen (Absturz bei großer Datenbank).
+    rank = {"ok": 0, "unvollstaendig": 1, "eingereicht": 2}; best = {}
+    for r in c.execute("SELECT id, key, gnr, status, user_id FROM lean_units WHERE removed_at IS NULL AND status!='abgelehnt'"):
+        rk = (rank.get(r[3], 3), -r[0]); b0 = best.get(r[1])
+        if b0 is None or rk < b0[0]: best[r[1]] = (rk, (r[0], r[1], r[2], r[3], r[4]))
+    cur = [{"id": t[0], "key": t[1], "gnr": t[2], "status": t[3], "user_id": t[4]} for _, t in best.values()]
+    del best
     by_status = {k: 0 for k in LEAN_UNIT_STATUS}
     paras = {}
     for u in cur:
@@ -4719,12 +4732,15 @@ def api_lean_coverage():
         for g in {p["key"][:8] for p in f["places"]}:
             laws.setdefault(g, {"units": 0, "ok": 0, "findings": 0, "belegt": 0}); laws[g]["findings"] += 1; laws[g]["belegt"] += f["status"] == "belegt"
     meta = {r["gnr"]: r for r in c.execute(f"SELECT gnr, kurztitel, abk, n_norms, idx FROM laws WHERE gnr IN ({','.join('?'*len(laws))})", list(laws))} if laws else {}
+    par_g, ver_g = {}, {}                                  # je Rechtsvorschrift einmal zählen (früher je Gesetz über alle Paragraphen: quadratisch)
+    for p, r in paras.items():
+        g = p.split("/", 1)[0]; par_g[g] = par_g.get(g, 0) + 1; ver_g[g] = ver_g.get(g, 0) + (r == 0)
     law_rows = []
     for g, x in laws.items():
-        m = meta.get(g); n_par = sum(1 for p in paras if p.startswith(g + "/"))
+        m = meta.get(g)
         law_rows.append({"gnr": g, "title": (m["abk"] or m["kurztitel"]) if m else g, "norms": m["n_norms"] if m else None,
-                         "coded_paragraphs": n_par, "verified_paragraphs": sum(1 for p, r in paras.items() if p.startswith(g + "/") and r == 0), **x})
-    law_rows.sort(key=lambda x: (-x["findings"], -x["coded_paragraphs"]))
+                         "coded_paragraphs": par_g.get(g, 0), "verified_paragraphs": ver_g.get(g, 0), **x})
+    law_rows.sort(key=lambda x: (-x["findings"], -x["coded_paragraphs"], x["gnr"]))
     areas = {}
     for x in law_rows:
         i = ((meta.get(x["gnr"]) or {"idx": None})["idx"] or "").split(" ")[0][:2] or "–"
