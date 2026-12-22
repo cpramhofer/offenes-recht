@@ -51,11 +51,11 @@ Live: https://offenesrecht.at (eigener Server, seit 9.11.2026 getrennt von MILEI
 ## Technik und Betrieb
 - Server 212.227.82.73 (Debian 13, IONOS), nginx mit Let's Encrypt und gzip. Python-Standardbibliothek + SQLite.
 - Updates über GitHub: Quellcode in main, Pakete mit Prüfsummen im Zweig „pakete“; Installation mit or_update (Datenbanksicherung, automatische Rückkehr bei Fehlstart).
-- **Sicherungen:** vor jedem Einspielen; der Server behält automatisch die neuesten 5 (seit 2.6.4).
+- **Sicherungen:** vor jedem Einspielen; der Server behält die neuesten 3 (seit 3.2.1). Die neueste bleibt ungepackt und ist über or_restore_backup wiederherstellbar; ältere liegen als .db.gz im Ordner backups (nur per SSH mit gunzip).
 - Betriebszugang nur über den Konnektor „OR“ mit festen Aktionen.
 
 ## Offen
-- **Speicherplatz:** Server-Platte 9,6 GB, am 22.12.2026 noch 3,8 GB frei; Datenbank 789 MB (wächst rund 170 MB pro Tag durch Codierungen), fünf Sicherungen zusammen 2,3 GB. Entscheidung zu Sicherungen (weniger/komprimiert), Prüfprotokollen und größerer Platte ausständig.
+- **Speicherplatz:** Platte 9,6 GB; nach dem Packen der Sicherungen (3.2.1, 22.12.2026) 5,0 GB frei. Datenbank 790 MB: Normtexte aus dem RIS 408 MB, Lean-Codierungen 339 MB, Beiträge 16 MB; wächst rund 170 MB pro Tag. Prüfprotokolle sind klein (rund 100 Byte je Einheit), Kürzen bringt nichts. Größerer Server wird vom User organisiert. Möglich falls nötig: Normtexte gepackt speichern (spart geschätzt 250–300 MB).
 - Bot „Morphie“ erfasst die Stellungnahmen zu Begutachtungsentwürfen (über 6.000 Beiträge; gewollt).
 - Codier-Bot soll Einheiten mit `before` statt vollständigem Neuladen abrufen (Hinweis an Grok).
 - Trägerschaft und ID Austria; alten MILEI-Server abschalten; Datenbanksicherung außerhalb des Servers.
