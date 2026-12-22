@@ -1787,7 +1787,7 @@ def r_norm(h):
 # mit API-Schlüssel (Authorization: Bearer …). REST und MCP verwenden dieselben Kernfunktionen.
 from urllib.parse import unquote
 
-APP_VERSION = "3.2.0"
+APP_VERSION = "3.2.1"
 READ_LIMIT_PER_MIN = int(os.environ.get("OR_API_READ_LIMIT", "120"))
 WRITE_LIMIT_PER_HOUR = int(os.environ.get("OR_API_WRITE_HOUR", "20"))
 WRITE_LIMIT_PER_DAY = int(os.environ.get("OR_API_WRITE_DAY", "100"))
@@ -4995,7 +4995,24 @@ def r_health(h):
             "disk_total_gb": round(d.total / 1073741824, 1), "disk_free_gb": round(d.free / 1073741824, 1), "disk_used_pct": round(100 * (d.total - d.free) / d.total),
             "lean_queue": c.execute("SELECT COUNT(*) FROM lean_units WHERE status='eingereicht' AND removed_at IS NULL").fetchone()[0],
             "lean_claimed": c.execute("SELECT COUNT(*) FROM lean_units WHERE status='eingereicht' AND removed_at IS NULL AND claim_until > ?", (now(),)).fetchone()[0]}
-ROUTES[("GET", "/api/health")] = r_health
+_tables_cache = {}
+def db_tables():
+    """Speicherbedarf je Tabelle (dbstat), höchstens alle 10 Minuten neu gerechnet."""
+    hit = _tables_cache.get("t")
+    if hit and hit[0] > time.time() - 600: return hit[1]
+    c = db(); ps = c.execute("PRAGMA page_size").fetchone()[0]
+    try: rows = [{"name": r[0], "mb": round(r[1] / 1048576, 1)} for r in c.execute("SELECT name, SUM(pgsize) FROM dbstat GROUP BY name ORDER BY 2 DESC LIMIT 25")]
+    except sqlite3.Error as e: rows = [{"error": str(e)}]
+    res = {"tables": rows, "free_mb": round(c.execute("PRAGMA freelist_count").fetchone()[0] * ps / 1048576, 1)}
+    _tables_cache["t"] = (time.time(), res); return res
+def r_health_full(h):
+    res = r_health(h)
+    if h.query.get("detail") == "1":
+        bdir = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "backups")
+        res["backups"] = [{"name": f, "mb": round(os.path.getsize(os.path.join(bdir, f)) / 1048576)} for f in sorted(os.listdir(bdir))] if os.path.isdir(bdir) else []
+        res.update(db_tables())
+    return res
+ROUTES[("GET", "/api/health")] = r_health_full
 def r_lean_overview(h): return _swr("lean-overview", 60, api_lean_coverage)
 def warm_caches():
     """Nach dem Start die langsamen Übersichten einmal vorrechnen, damit der erste Besuch nicht wartet."""
@@ -5392,23 +5409,36 @@ ROUTES[("GET", "/api/mosaic")] = lambda h: api_mosaic()
 
 # ---------- Kommandozeile ----------
 def prune_backups():
-    """Alte Datenbank-Sicherungen (vor jedem Einspielen angelegt) aufräumen: es bleiben die neuesten OR_KEEP_BACKUPS (Standard 5).
-    Nur Dateien nach dem Muster app-JJJJMMTT-HHMMSS-*.db im Ordner backups neben der Datenbank."""
+    """Datenbank-Sicherungen (vor jedem Einspielen angelegt) klein halten: die neueste bleibt unverändert (für die sofortige
+    Rückkehr), ältere werden mit gzip gepackt; insgesamt bleiben die neuesten OR_KEEP_BACKUPS (Standard 3).
+    Nur Dateien nach dem Muster app-JJJJMMTT-HHMMSS-*.db bzw. .db.gz im Ordner backups neben der Datenbank."""
     while True:
         try:
-            keep = max(2, int(os.environ.get("OR_KEEP_BACKUPS", "5")))
+            keep = max(2, int(os.environ.get("OR_KEEP_BACKUPS", "3")))
             d = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "backups")
-            files = sorted((f for f in (os.listdir(d) if os.path.isdir(d) else []) if re.fullmatch(r"app-\d{8}-\d{6}-[\w-]+\.db", f)),
+            files = sorted((f for f in (os.listdir(d) if os.path.isdir(d) else []) if re.fullmatch(r"app-\d{8}-\d{6}-[\w-]+\.db(\.gz)?", f)),
                            key=lambda f: os.path.getmtime(os.path.join(d, f)), reverse=True)
             freed = 0
             for f in files[keep:]:
                 fp = os.path.join(d, f); size = os.path.getsize(fp)
                 try: os.remove(fp); freed += size; print("Sicherung entfernt:", f, flush=True)
                 except OSError as e: print("Sicherung nicht entfernbar:", f, e, flush=True)
-            if freed: print(f"Sicherungen aufgeräumt: {freed // 1048576} MB frei, {min(keep, len(files))} behalten.", flush=True)
+            for f in files[1:keep]:
+                if not f.endswith(".db"): continue
+                fp = os.path.join(d, f); tmp = fp + ".gz.part"; size = os.path.getsize(fp); mt = os.path.getmtime(fp)
+                try:
+                    with open(fp, "rb") as src, gzip.open(tmp, "wb", compresslevel=3) as dst: shutil.copyfileobj(src, dst, 4 << 20)
+                    os.utime(tmp, (mt, mt)); os.replace(tmp, fp + ".gz"); os.remove(fp)
+                    freed += size - os.path.getsize(fp + ".gz")
+                    print(f"Sicherung gepackt: {f} ({size // 1048576} → {os.path.getsize(fp + '.gz') // 1048576} MB)", flush=True)
+                except OSError as e:
+                    print("Sicherung nicht packbar:", f, e, flush=True)
+                    try: os.remove(tmp)
+                    except OSError: pass
+            if freed: print(f"Sicherungen aufgeräumt: {freed // 1048576} MB frei.", flush=True)
         except Exception as e:
             print("Aufräumen der Sicherungen fehlgeschlagen:", e, flush=True)
-        time.sleep(86400)
+        time.sleep(6 * 3600)
 
 def main():
     global DB_PATH
