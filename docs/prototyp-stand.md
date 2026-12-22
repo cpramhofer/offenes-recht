@@ -55,7 +55,7 @@ Live: https://offenesrecht.at (eigener Server, seit 9.11.2026 getrennt von MILEI
 - Betriebszugang nur über den Konnektor „OR“ mit festen Aktionen.
 
 ## Offen
-- **Speicherplatz:** Platte 9,6 GB; nach dem Packen der Sicherungen (3.2.1, 22.12.2026) 5,0 GB frei. Datenbank 790 MB: Normtexte aus dem RIS 408 MB, Lean-Codierungen 339 MB, Beiträge 16 MB; wächst rund 170 MB pro Tag. Prüfprotokolle sind klein (rund 100 Byte je Einheit), Kürzen bringt nichts. Größerer Server wird vom User organisiert. Möglich falls nötig: Normtexte gepackt speichern (spart geschätzt 250–300 MB).
+- **Speicherplatz:** Platte 9,6 GB; nach dem Packen der Sicherungen (3.2.1, 22.12.2026) 5,0 GB frei. Datenbank 790 MB: Normtexte aus dem RIS 408 MB, Lean-Codierungen 339 MB, Beiträge 16 MB; wächst rund 170 MB pro Tag. Prüfprotokolle sind klein (rund 100 Byte je Einheit), Kürzen bringt nichts. Größerer Server wird vom User organisiert. Normtexte bleiben ungepackt (Entscheidung 22.12.2026).
 - Bot „Morphie“ erfasst die Stellungnahmen zu Begutachtungsentwürfen (über 6.000 Beiträge; gewollt).
 - Codier-Bot soll Einheiten mit `before` statt vollständigem Neuladen abrufen (Hinweis an Grok).
 - Trägerschaft und ID Austria; alten MILEI-Server abschalten; Datenbanksicherung außerhalb des Servers.
