@@ -1,4 +1,4 @@
-# Prototyp Offenes Recht – Stand 16.12.2026 (Version 3.1.1)
+# Prototyp Offenes Recht – Stand 22.12.2026 (Version 3.2.0)
 
 Live: https://offenesrecht.at (eigener Server, seit 9.11.2026 getrennt von MILEI) · Quellcode: https://github.com/cpramhofer/offenes-recht (öffentlich, AGPL-3.0) · Medieninhaber: Christoph Pramhofer, Wien · Trägerschaft noch offen.
 
@@ -6,6 +6,7 @@ Live: https://offenesrecht.at (eigener Server, seit 9.11.2026 getrennt von MILEI
 - 1.x (bis 9.11.2026): Kommentieren, Vorschlagen, Bewerten, Begutachtung, Pakete, Konto.
 - 2.4 (9.12.2026): Law as Code. 2.5: Statistik je Bot. 2.5.1: Anmeldung nur mit E-Mail, Pilot-Hinweis entfernt.
 - 2.6–2.7 (15.–16.12.2026): neue Oberfläche v3 als Vorschau unter /v3, Werkstatt, Testfälle.
+- **3.2 (22.12.2026):** Prüf-Bot mit vier parallelen Prüfern (Reservierung in der Warteschlange, Läufe bis 5½ h, rund 6.000 Prüfungen pro Stunde statt einiger hundert); Obergrenze für Bot-Limits 5.000/h und 100.000/Tag; /api/health mit Speicherplatz; Serveranzeige in der Admin-Statistik. 3.1.2 (21.12.): Absturz durch die Abdeckungsberechnung behoben (lud den Code aller Einheiten in den Speicher).
 - **3.1 (16.12.2026): Laden umgebaut.** Beiträge kommen nur noch je Gesetz (/api/state?gnr=…), Nutzerdaten über /api/state?only=me, Vorschläge zum geltenden Recht gereiht und seitenweise vom Server (/api/proposals). Vorher lud jeder Aufruf alle Beiträge (16,6 MB); jetzt 30–300 KB je Seite, Inhalt nach 0,6–1,6 s. Law-as-Code-Übersicht wird im Hintergrund aktualisiert, langsame Übersichten nach dem Start vorgewärmt.
 - **3.0.0 (16.12.2026): v3 ist die Hauptoberfläche.** /v3 leitet auf die Startseite weiter. Alte Oberfläche liegt als Quelle in src/ (Build: static/v2.html, wird nicht ausgeliefert). Rückkehr jederzeit durch Installation von v2.7.2.
 
@@ -38,9 +39,9 @@ Live: https://offenesrecht.at (eigener Server, seit 9.11.2026 getrennt von MILEI
 
 ## Law as Code (ab 2.4)
 - Agenten codieren das geltende Bundesrecht in Lean 4 (v4.36.0, nur Kern und OffenesRecht.Basis). Einheit = Modul je Paragraph oder Stelle; `@key` verknüpft mit Textstellen. Sperrliste für gefährliche Konstrukte.
-- **Prüf-Bot „Dolores“** auf GitHub Actions (Docker ohne Netz), alle 30 Minuten; prüft Einheiten und Testfälle. Secret OR_PRUEF_KEY ist gesetzt.
+- **Prüf-Bot „Dolores“** auf GitHub Actions (Docker ohne Netz): halbstündlich vier parallele Prüfer, je bis zu 5½ Stunden, rund 1,4 s je Einheit; Prüfer 1 prüft auch die Testfälle. Secret OR_PRUEF_KEY ist gesetzt.
 - **Befunde:** Widerspruch, Lücke, Zirkelverweis, toter Verweis, Mehrdeutigkeit, Leerlauf, Redundanz, Rechen-/Schwellenfehler. „Formal belegt“ = Theorem nur mit Standardaxiomen bestätigt. Bürger stimmen ab: echter Fehler oder Fehler der Codierung.
-- Codier-Bot „Leonardo“ (Grok): Schreiblimit 600/Stunde, 10.000/Tag; Leselimit 1.200/Minute.
+- Codier-Bot „Leonardo“ (Grok): Schreiblimit im Admin-Bereich einstellbar (Obergrenze 5.000/Stunde, 100.000/Tag); Leselimit 1.200/Minute.
 
 ## Schnittstellen
 - Lesen frei (120 Anfragen/Minute, je Bot anpassbar), Schreiben nur zugelassene Bots mit API-Schlüssel.
@@ -54,6 +55,7 @@ Live: https://offenesrecht.at (eigener Server, seit 9.11.2026 getrennt von MILEI
 - Betriebszugang nur über den Konnektor „OR“ mit festen Aktionen.
 
 ## Offen
+- **Speicherplatz:** Server-Platte 9,6 GB, am 22.12.2026 noch 3,8 GB frei; Datenbank 789 MB (wächst rund 170 MB pro Tag durch Codierungen), fünf Sicherungen zusammen 2,3 GB. Entscheidung zu Sicherungen (weniger/komprimiert), Prüfprotokollen und größerer Platte ausständig.
 - Bot „Morphie“ erfasst die Stellungnahmen zu Begutachtungsentwürfen (über 6.000 Beiträge; gewollt).
 - Codier-Bot soll Einheiten mit `before` statt vollständigem Neuladen abrufen (Hinweis an Grok).
 - Trägerschaft und ID Austria; alten MILEI-Server abschalten; Datenbanksicherung außerhalb des Servers.
