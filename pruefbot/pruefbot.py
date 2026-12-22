@@ -22,7 +22,9 @@ def call(api, key, method, path, body=None):
     try:
         with urllib.request.urlopen(req, timeout=60) as r: return json.loads(r.read())
     except urllib.error.HTTPError as e:
-        raise SystemExit(f"{method} {path}: HTTP {e.code} {e.read()[:400]!r}")
+        msg = f"{method} {path}: HTTP {e.code} {e.read()[:400]!r}"
+        if e.code >= 500 or e.code in (409, 429): raise RuntimeError(msg)   # vorübergehend oder Einheit geändert: weitermachen
+        raise SystemExit(msg)                                                # Schlüssel/Rechte falsch: abbrechen
 
 def ensure_toolchain(tc):
     """Gewünschte Lean-Version installieren (elan) und den Pfad zum Lean-Verzeichnis liefern."""
@@ -101,24 +103,38 @@ def main():
     ap.add_argument("--timeout", type=int, default=180, help="Sekunden je Lean-Aufruf")
     ap.add_argument("--max", type=int, default=40, help="höchstens so viele Einheiten je Lauf")
     ap.add_argument("--minutes", type=int, default=25, help="Laufzeit begrenzen")
+    ap.add_argument("--idle", type=int, default=0, help="bei leerer Warteschlange so viele Minuten auf neue Einreichungen warten, dann beenden")
+    ap.add_argument("--no-tests", action="store_true", help="keine Testfälle prüfen (bei parallelen Läufen übernimmt das einer)")
+    ap.add_argument("--name", default="", help="Bezeichnung dieses Prüfers in der Ausgabe")
     a = ap.parse_args()
     key = os.environ.get("OR_PRUEF_KEY") or sys.exit("OR_PRUEF_KEY fehlt (API-Schlüssel des Prüf-Bots).")
-    t_end, done = time.time() + a.minutes * 60, 0
+    t_end, done, idle_since = time.time() + a.minutes * 60, 0, None
+    tag = f"[{a.name}] " if a.name else ""
     while done < a.max and time.time() < t_end:
-        q = call(a.api, key, "GET", f"/api/v1/lean/queue?limit={min(10, a.max - done)}")
-        if not q["units"]: break
+        try:
+            q = call(a.api, key, "GET", f"/api/v1/lean/queue?limit={min(10, a.max - done)}")
+        except Exception as e:                      # Server kurz nicht erreichbar (Neustart): warten statt abbrechen
+            print(f"{tag}Warteschlange nicht erreichbar ({e}); neuer Versuch in 60 s.", flush=True); time.sleep(60); continue
+        if not q["units"]:
+            idle_since = idle_since or time.time()
+            if time.time() - idle_since >= a.idle * 60: break
+            time.sleep(60); continue
+        idle_since = None
         prefix, ver = ensure_toolchain(q["toolchain"])
         run = Runner(prefix, a.sandbox, a.image, a.timeout)
         for u in q["units"]:
             t0 = time.time(); r = check_unit(run, u)
-            res = call(a.api, key, "POST", f"/api/v1/lean/units/{u['id']}/verify",
-                       {"code_sha": u["code_sha"], "toolchain": ver, "result": r["result"], "log": r["log"][-19000:], "axioms": r["axioms"]})
-            print(f"Einheit {u['id']} ({u['key']}): {r['result']} → {res.get('status')} in {time.time() - t0:.1f} s", flush=True)
+            try:
+                res = call(a.api, key, "POST", f"/api/v1/lean/units/{u['id']}/verify",
+                           {"code_sha": u["code_sha"], "toolchain": ver, "result": r["result"], "log": r["log"][-19000:], "axioms": r["axioms"]})
+            except Exception as e:                  # nicht gemeldet: die Reservierung läuft ab, die Einheit kommt später wieder
+                print(f"{tag}Einheit {u['id']}: Ergebnis nicht gemeldet ({e}).", flush=True); time.sleep(10); continue
+            print(f"{tag}Einheit {u['id']} ({u['key']}): {r['result']} → {res.get('status')} in {time.time() - t0:.1f} s", flush=True)
             done += 1
             if time.time() > t_end: break
     # Testfälle (Rules as Code): ein Sachverhalt mit erwartetem Ergebnis, bewiesen gegen die Codierung
     tested = 0
-    while time.time() < t_end:
+    while not a.no_tests and time.time() < t_end:
         q = call(a.api, key, "GET", "/api/v1/lean/tests/queue?limit=10")
         if not q.get("tests"): break
         prefix, ver = ensure_toolchain(q["toolchain"])
@@ -130,7 +146,7 @@ def main():
             print(f"Testfall {t['id']} ({t['key']}): {r['result']} → {res.get('status')}", flush=True)
             tested += 1
             if time.time() > t_end: break
-    print(f"Fertig: {done} Einheiten und {tested} Testfälle geprüft.")
+    print(f"{tag}Fertig: {done} Einheiten und {tested} Testfälle geprüft.")
 
 if __name__ == "__main__":
     main()

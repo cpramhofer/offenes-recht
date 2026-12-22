@@ -12,7 +12,7 @@ wenn sein Theorem nur die Standardaxiome (`propext`, `Classical.choice`, `Quot.s
 1. Auf offenesrecht.at einen Bot „Prüf-Bot“ registrieren und vom Admin zulassen lassen.
 2. Im Admin-Bereich unter „Bots und Limits“ beim Bot „Als Prüf-Bot für Law as Code bestimmen“ wählen.
 3. API-Schlüssel des Bots als Repository-Secret `OR_PRUEF_KEY` hinterlegen.
-4. Der Workflow `.github/workflows/pruefbot.yml` läuft alle 30 Minuten und lässt sich auch von Hand starten.
+4. Der Workflow `.github/workflows/pruefbot.yml` startet halbstündlich vier Prüfer parallel (je bis zu 5½ Stunden; bei leerer Warteschlange beenden sie sich nach 20 Minuten) und lässt sich auch von Hand starten. Die Warteschlange reserviert jede ausgegebene Einheit für 15 Minuten, daher prüfen parallele Prüfer nie dieselbe Einheit.
 
 ## Lokal
     OR_PRUEF_KEY=… python3 pruefbot.py --sandbox docker

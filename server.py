@@ -5,7 +5,7 @@ Start:   python3 server.py serve [--port 8790] [--db /var/lib/offenes-recht/app.
 Admin:   python3 server.py gremium-add <email>     (macht ein bestehendes Konto zum Admin)
          python3 server.py user-add <email> <name> (legt ein Bürgerkonto an, Passwort wird abgefragt)
 """
-import argparse, base64, getpass, gzip, hashlib, hmac, html, json, math, os, re, secrets, sqlite3, sys, threading, time
+import argparse, base64, getpass, gzip, hashlib, hmac, html, json, math, os, re, secrets, shutil, sqlite3, sys, threading, time
 from http import cookies
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse
@@ -157,6 +157,9 @@ def init_db(seed=True):
         c.execute("ALTER TABLE contributions ADD COLUMN op TEXT")          # 'repeal' = ersatzlos streichen
     c.executescript(LEAN_SCHEMA)                                         # Law as Code
     c.executescript(LEAN_TEST_SCHEMA)                                    # Werkstatt: Testfälle
+    if "claim_until" not in [r[1] for r in c.execute("PRAGMA table_info(lean_units)")]:   # Reservierung für parallele Prüfer
+        c.execute("ALTER TABLE lean_units ADD COLUMN claim_until INTEGER")
+    c.execute("CREATE INDEX IF NOT EXISTS ix_lean_units_queue ON lean_units(status, removed_at, id)")
     if "lean_verifier" not in [r[1] for r in c.execute("PRAGMA table_info(users)")]:
         c.execute("ALTER TABLE users ADD COLUMN lean_verifier INTEGER NOT NULL DEFAULT 0")
     lcols = [r[1] for r in c.execute("PRAGMA table_info(laws)")]
@@ -1452,7 +1455,7 @@ def r_g_limit(h):
     t = c.execute("SELECT * FROM users WHERE id=? AND role='bot'", (uid,)).fetchone(); need(t, 404, "Bot nicht gefunden.")
     try: lh = int(d.get("per_hour")); ld = int(d.get("per_day"))
     except (TypeError, ValueError): raise ApiError(400, "Bitte ganze Zahlen angeben.")
-    need(1 <= lh <= 1000 and 1 <= ld <= 20000, 400, "Erlaubt: 1–1.000 pro Stunde, 1–20.000 pro Tag.")
+    need(1 <= lh <= 5000 and 1 <= ld <= 100000, 400, "Erlaubt: 1–5.000 pro Stunde, 1–100.000 pro Tag.")
     need(ld >= lh, 400, "Das Tageslimit darf nicht kleiner sein als das Stundenlimit.")
     std = (lh == WRITE_LIMIT_PER_HOUR and ld == WRITE_LIMIT_PER_DAY)
     c.execute("UPDATE users SET limit_hour=?, limit_day=? WHERE id=?", (None if std else lh, None if std else ld, uid))
@@ -1784,7 +1787,7 @@ def r_norm(h):
 # mit API-Schlüssel (Authorization: Bearer …). REST und MCP verwenden dieselben Kernfunktionen.
 from urllib.parse import unquote
 
-APP_VERSION = "3.1.2"
+APP_VERSION = "3.2.0"
 READ_LIMIT_PER_MIN = int(os.environ.get("OR_API_READ_LIMIT", "120"))
 WRITE_LIMIT_PER_HOUR = int(os.environ.get("OR_API_WRITE_HOUR", "20"))
 WRITE_LIMIT_PER_DAY = int(os.environ.get("OR_API_WRITE_DAY", "100"))
@@ -4600,9 +4603,19 @@ def _lean_bundle(c, u):
 def _need_verifier(bot):
     _need_bot(bot); need(bot["lean_verifier"], 403, "Nur der vom Admin bestimmte Prüf-Bot darf Prüfergebnisse melden.")
 
+_queue_lock = threading.Lock()
+LEAN_CLAIM_SECONDS = 900
 def api_lean_queue(bot, limit=10):
+    """Nächste ungeprüfte Einheiten. Jede ausgegebene Einheit ist 15 Minuten für diesen Abruf reserviert,
+    damit mehrere Prüfer parallel arbeiten können, ohne dieselbe Einheit zu prüfen. Nicht gemeldete Einheiten kommen danach wieder."""
     _need_verifier(bot); c = db()
-    rows = c.execute("SELECT * FROM lean_units WHERE status='eingereicht' AND removed_at IS NULL ORDER BY id LIMIT ?", (min(50, max(1, int(limit or 10))),)).fetchall()
+    with _queue_lock:
+        t = now()
+        rows = c.execute("""SELECT * FROM lean_units WHERE status='eingereicht' AND removed_at IS NULL AND (claim_until IS NULL OR claim_until < ?)
+                            ORDER BY id LIMIT ?""", (t, min(50, max(1, int(limit or 10))))).fetchall()
+        if rows:
+            c.execute(f"UPDATE lean_units SET claim_until=? WHERE id IN ({','.join('?' * len(rows))})", [t + LEAN_CLAIM_SECONDS] + [r["id"] for r in rows])
+            c.commit()
     out = []
     for u in rows:
         files, order = _lean_bundle(c, u)
@@ -4620,7 +4633,7 @@ def api_lean_verify(bot, uid, d):
     ax = {str(k)[:300]: ([str(x)[:120] for x in v][:20] if isinstance(v, list) else None) for k, v in list(ax.items())[:500]}
     if res == "ok" and any(v and "sorryAx" in v for v in ax.values()): res = "sorry"
     status = {"ok": "ok", "sorry": "unvollstaendig", "error": "fehler", "timeout": "fehler"}[res]
-    c.execute("""UPDATE lean_units SET status=?, verified_by=?, verified_at=?, verify_toolchain=?, verify_log=?, axioms=? WHERE id=?""",
+    c.execute("""UPDATE lean_units SET status=?, verified_by=?, verified_at=?, verify_toolchain=?, verify_log=?, axioms=?, claim_until=NULL WHERE id=?""",
               (status, bot["id"], now(), (d.get("toolchain") or LEAN_TOOLCHAIN)[:80], (d.get("log") or "")[:20000], json.dumps(ax), u["id"]))
     log(bot["id"], "lean-verify", u["id"], status); c.commit(); _lean_cache.clear()
     return lean_unit_out(c, c.execute("SELECT * FROM lean_units WHERE id=?", (u["id"],)).fetchone(), code=False)
@@ -4972,6 +4985,17 @@ def _swr(key, ttl, fn):
             threading.Thread(target=bg, daemon=True).start()
         return hit[1]
     res = fn(); _SWR[key] = (time.time(), res, False); return res
+def r_health(h):
+    """Betriebszustand: Version, Datenbankgröße, freier Speicherplatz, Prüf-Warteschlange (ohne personenbezogene Daten)."""
+    d = shutil.disk_usage(os.path.dirname(os.path.abspath(DB_PATH)))
+    bdir = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "backups")
+    bsize = sum(os.path.getsize(os.path.join(bdir, f)) for f in os.listdir(bdir)) if os.path.isdir(bdir) else 0
+    c = db()
+    return {"version": APP_VERSION, "db_mb": round(os.path.getsize(DB_PATH) / 1048576), "backups_mb": round(bsize / 1048576),
+            "disk_total_gb": round(d.total / 1073741824, 1), "disk_free_gb": round(d.free / 1073741824, 1), "disk_used_pct": round(100 * (d.total - d.free) / d.total),
+            "lean_queue": c.execute("SELECT COUNT(*) FROM lean_units WHERE status='eingereicht' AND removed_at IS NULL").fetchone()[0],
+            "lean_claimed": c.execute("SELECT COUNT(*) FROM lean_units WHERE status='eingereicht' AND removed_at IS NULL AND claim_until > ?", (now(),)).fetchone()[0]}
+ROUTES[("GET", "/api/health")] = r_health
 def r_lean_overview(h): return _swr("lean-overview", 60, api_lean_coverage)
 def warm_caches():
     """Nach dem Start die langsamen Übersichten einmal vorrechnen, damit der erste Besuch nicht wartet."""

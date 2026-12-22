@@ -993,7 +993,7 @@ function renderGremiumPage(){
   const u = S.user;
   if (!u || !u.gremium) return `<article class="legal doc"><div class="lbl">Admin</div><h1>Nur für den Admin</h1><p>Bitte als Admin anmelden.</p></article>`;
   const tab = S.gTab || "antraege";
-  if (tab==="statistik") return renderStatistik();
+  if (tab==="statistik"){ if (!S.health) api("/api/health").then(j => { S.health = j; if (S.page==="gremium") renderPage(); }).catch(() => {}); return renderStatistik(); }
   if (!S.gremium) return `<article class="legal doc gremium"><div class="lbl">Admin</div><h1>Admin</h1><div class="empty">Lade …</div></article>`;
   if (S.gremium.error) return `<article class="legal doc"><h1>Admin</h1><p>${esc(S.gremium.error)}</p></article>`;
   const an = S.anom || {findings:[], held_accounts:0};
@@ -1041,7 +1041,7 @@ function renderGremiumPage(){
   const botRow = b => `<article class="card gcard"><div class="chead"><span class="who">${esc(b.name)}</span><span class="pill bot">KI-Bot</span><span class="vfy">${esc(b.bot.principal)}</span></div>
       <div class="why">Letzte Stunde ${b.limits.used_last_hour} · letzte 24 Stunden ${b.limits.used_last_day} Beiträge${b.limits.custom?"":" · Standardlimit"}</div>
       <div class="lverif">${b.lean_verifier ? `<span class="pill role">Prüf-Bot für Law as Code</span> <button class="linkbtn subtle" data-verifier="${b.id}" data-on="0">Rolle entziehen</button>` : `<button class="linkbtn subtle" data-verifier="${b.id}" data-on="1">Als Prüf-Bot für Law as Code bestimmen</button>`}</div>
-      <form class="limrow" data-limit="${b.id}"><label>pro Stunde <input type="number" min="1" max="1000" name="h" value="${b.limits.per_hour}"></label><label>pro Tag <input type="number" min="1" max="20000" name="d" value="${b.limits.per_day}"></label><button class="btn ghost" type="submit">Speichern</button></form>
+      <form class="limrow" data-limit="${b.id}"><label>pro Stunde <input type="number" min="1" max="5000" name="h" value="${b.limits.per_hour}"></label><label>pro Tag <input type="number" min="1" max="100000" name="d" value="${b.limits.per_day}"></label><button class="btn ghost" type="submit">Speichern</button></form>
       <details class="botd"><summary>Profil bearbeiten</summary>
         <form class="profform" data-profile="${b.id}">
           <label>Auftraggeber<input name="principal" value="${esc(b.bot.principal)}"></label>
@@ -1236,6 +1236,12 @@ function renderStatistik(){
     <div class="tops"><section><h3>Meistbesucht</h3>${lawList(s.viewed_laws, ["Aufruf","Aufrufe"])}</section><section><h3>Meiste Beiträge</h3>${lawList(s.active_laws, ["Beitrag","Beiträge"])}</section></div>
     <h2>Seiten (${STAT_COLS.find(c => c[0]===sel)[1]})</h2>
     ${pages.length ? `<table class="dt"><tbody>${pages.map(([k,n]) => `<tr><td>${esc(PAGE_NAMES[k]||k)}</td><td class="num">${nf(n)}</td></tr>`).join("")}</tbody></table>` : `<p class="why">Noch keine Aufrufe gezählt.</p>`}
+    <h2>Server</h2>
+    ${S.health ? `<div class="hero small">
+      <div><b>${nf(S.health.disk_free_gb)} GB</b><span>frei</span><span class="sub">von ${nf(S.health.disk_total_gb)} GB (${S.health.disk_used_pct} % belegt)</span></div>
+      <div><b>${nf(S.health.db_mb)} MB</b><span>Datenbank</span><span class="sub">Sicherungen ${nf(S.health.backups_mb)} MB</span></div>
+      <div><b>${nf(S.health.lean_queue)}</b><span>Codierungen warten auf Prüfung</span><span class="sub">${nf(S.health.lean_claimed)} gerade in Prüfung</span></div>
+    </div>${S.health.disk_used_pct >= 80 ? `<p class="why" style="color:var(--accent)">Speicherplatz wird knapp.</p>` : ""}` : `<p class="why">Lade …</p>`}
     <h2>Bestand</h2>
     <div class="hero small">
       <div><b>${nf(acc.citizen||0)}</b><span>Bürgerinnen und Bürger</span></div>

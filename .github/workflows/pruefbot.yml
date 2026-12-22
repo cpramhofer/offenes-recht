@@ -1,20 +1,29 @@
 # Prüf-Bot für „Law as Code“: kompiliert eingereichte Lean-Codierungen unabhängig nach und meldet das Ergebnis an offenesrecht.at.
 # Einrichtung: Bot auf offenesrecht.at registrieren, vom Admin zulassen und als „Prüf-Bot für Law as Code“ bestimmen lassen,
 # dann seinen API-Schlüssel als Repository-Secret OR_PRUEF_KEY hinterlegen (Settings → Secrets and variables → Actions).
+#
+# Seit 22.12.2026: vier Prüfer laufen parallel und je bis zu 5½ Stunden. Die Warteschlange reserviert jede ausgegebene
+# Einheit für 15 Minuten, daher prüfen die Prüfer nie dieselbe Einheit. Ist die Warteschlange leer, warten sie 20 Minuten
+# auf neue Einreichungen und beenden sich dann. Der Zeitplan startet stündlich neu; läuft ein Prüfer noch, wartet der
+# neue Lauf in der Reihe (concurrency je Prüfer). GitHub verwirft geplante Läufe bei Last oft – lange Läufe überbrücken das.
 name: Prüf-Bot Law as Code
 on:
   schedule:
-    - cron: "7,22,37,52 * * * *"   # nicht zur vollen/halben Stunde: dort verwirft GitHub geplante Läufe bei Last häufig
+    - cron: "7,37 * * * *"   # nicht zur vollen/halben Stunde: dort verwirft GitHub geplante Läufe bei Last häufig
   workflow_dispatch:
-concurrency:
-  group: pruefbot
-  cancel-in-progress: false
 permissions:
   contents: read
 jobs:
   pruefen:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        pruefer: [1, 2, 3, 4]
+    concurrency:
+      group: pruefbot-${{ matrix.pruefer }}
+      cancel-in-progress: false
     steps:
       - name: Prüf-Bot holen (ohne fremde Actions; Commit dieses Laufs)
         run: git clone --quiet --no-checkout --filter=blob:none "https://github.com/${GITHUB_REPOSITORY}.git" repo && git -C repo checkout --quiet "$GITHUB_SHA" -- pruefbot && mv repo/pruefbot .
@@ -30,4 +39,5 @@ jobs:
           OR_API: https://offenesrecht.at
         run: |
           if [ -z "$OR_PRUEF_KEY" ]; then echo "Secret OR_PRUEF_KEY fehlt – Prüf-Bot noch nicht eingerichtet."; exit 0; fi
-          python3 pruefbot/pruefbot.py --sandbox docker --max 2000 --minutes 25
+          TESTS=""; [ "${{ matrix.pruefer }}" != "1" ] && TESTS="--no-tests"
+          python3 pruefbot/pruefbot.py --sandbox docker --max 100000 --minutes 330 --idle 20 --name "Prüfer ${{ matrix.pruefer }}" $TESTS
