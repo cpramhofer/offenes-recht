@@ -1787,7 +1787,7 @@ def r_norm(h):
 # mit API-Schlüssel (Authorization: Bearer …). REST und MCP verwenden dieselben Kernfunktionen.
 from urllib.parse import unquote
 
-APP_VERSION = "3.2.1"
+APP_VERSION = "3.2.2"
 READ_LIMIT_PER_MIN = int(os.environ.get("OR_API_READ_LIMIT", "120"))
 WRITE_LIMIT_PER_HOUR = int(os.environ.get("OR_API_WRITE_HOUR", "20"))
 WRITE_LIMIT_PER_DAY = int(os.environ.get("OR_API_WRITE_DAY", "100"))
@@ -4522,7 +4522,16 @@ def lean_addr(c, key):
     try: return key_label(c, key)
     except Exception: return key
 
+LEAN_MIN_FREE_MB = int(os.environ.get("OR_LEAN_MIN_FREE_MB", "700"))
+_disk_cache = [0, 0]
+def disk_free_mb():
+    if _disk_cache[0] < time.time() - 30:
+        _disk_cache[:] = [time.time(), shutil.disk_usage(os.path.dirname(os.path.abspath(DB_PATH))).free // 1048576]
+    return _disk_cache[1]
+
 def lean_write_limit(u):
+    need(disk_free_mb() > LEAN_MIN_FREE_MB, 507, f"Der Speicherplatz des Servers ist knapp (unter {LEAN_MIN_FREE_MB} MB frei). "
+         "Codierungen werden angenommen, sobald wieder Platz ist; Lesen ist weiter möglich.")
     c = db(); lh, ld = bot_limits(u)
     q = """SELECT (SELECT COUNT(*) FROM lean_units WHERE user_id=? AND created>?) + (SELECT COUNT(*) FROM lean_findings WHERE user_id=? AND created>?)"""
     need(c.execute(q, (u["id"], now() - 3600) * 2).fetchone()[0] < lh, 429, f"Limit erreicht: höchstens {lh} Einreichungen pro Stunde für diesen Bot.")
@@ -5014,9 +5023,28 @@ def r_health_full(h):
     return res
 ROUTES[("GET", "/api/health")] = r_health_full
 def r_lean_overview(h): return _swr("lean-overview", 60, api_lean_coverage)
+BIG_INDEXES = [
+    # Abdeckung, Mosaik, Warteschlange, Admin-Statistik: nur noch der Index wird gelesen, nicht die Tabelle mit dem Lean-Code
+    "CREATE INDEX IF NOT EXISTS ix_lu_cov ON lean_units(removed_at, status, key, id, gnr, user_id, created, verified_by, verified_at)",
+    # Schreiblimits: zählt nur die Einreichungen der letzten Stunde bzw. des letzten Tages
+    "CREATE INDEX IF NOT EXISTS ix_lu_user_created ON lean_units(user_id, created)",
+    "CREATE INDEX IF NOT EXISTS ix_contrib_user_created ON contributions(user_id, created)",
+]
+def ensure_big_indexes():
+    c = sqlite3.connect(DB_PATH, timeout=120)
+    for q in BIG_INDEXES:
+        name = q.split(" IF NOT EXISTS ")[1].split(" ")[0]
+        if c.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name=?", (name,)).fetchone(): continue
+        t = time.time()
+        try: c.execute(q); c.commit(); print(f"Index {name} angelegt in {time.time() - t:.0f} s", flush=True)
+        except sqlite3.Error as e: print(f"Index {name} nicht angelegt: {e}", flush=True)
+    c.execute("ANALYZE"); c.commit(); c.close()
+
 def warm_caches():
     """Nach dem Start die langsamen Übersichten einmal vorrechnen, damit der erste Besuch nicht wartet."""
     time.sleep(5)
+    try: ensure_big_indexes()
+    except Exception as e: print("Indizes fehlgeschlagen:", e, flush=True)
     for f in (lambda: _swr("lean-overview", 60, api_lean_coverage), api_mosaic):
         try: f()
         except Exception as e: print("Vorwärmen fehlgeschlagen:", e, flush=True)
@@ -5410,7 +5438,7 @@ ROUTES[("GET", "/api/mosaic")] = lambda h: api_mosaic()
 # ---------- Kommandozeile ----------
 def prune_backups():
     """Datenbank-Sicherungen (vor jedem Einspielen angelegt) klein halten: die neueste bleibt unverändert (für die sofortige
-    Rückkehr), ältere werden mit gzip gepackt; insgesamt bleiben die neuesten OR_KEEP_BACKUPS (Standard 3).
+    Rückkehr nach einem Update, eine Stunde lang), danach und ältere werden mit gzip gepackt; es bleiben die neuesten OR_KEEP_BACKUPS (Standard 3).
     Nur Dateien nach dem Muster app-JJJJMMTT-HHMMSS-*.db bzw. .db.gz im Ordner backups neben der Datenbank."""
     while True:
         try:
@@ -5423,8 +5451,9 @@ def prune_backups():
                 fp = os.path.join(d, f); size = os.path.getsize(fp)
                 try: os.remove(fp); freed += size; print("Sicherung entfernt:", f, flush=True)
                 except OSError as e: print("Sicherung nicht entfernbar:", f, e, flush=True)
-            for f in files[1:keep]:
+            for f in files[:keep]:
                 if not f.endswith(".db"): continue
+                if f == files[0] and os.path.getmtime(os.path.join(d, f)) > time.time() - 3600: continue   # Rücksprung beim Update braucht sie ungepackt
                 fp = os.path.join(d, f); tmp = fp + ".gz.part"; size = os.path.getsize(fp); mt = os.path.getmtime(fp)
                 try:
                     with open(fp, "rb") as src, gzip.open(tmp, "wb", compresslevel=3) as dst: shutil.copyfileobj(src, dst, 4 << 20)
@@ -5438,7 +5467,7 @@ def prune_backups():
             if freed: print(f"Sicherungen aufgeräumt: {freed // 1048576} MB frei.", flush=True)
         except Exception as e:
             print("Aufräumen der Sicherungen fehlgeschlagen:", e, flush=True)
-        time.sleep(6 * 3600)
+        time.sleep(1800)
 
 def main():
     global DB_PATH
