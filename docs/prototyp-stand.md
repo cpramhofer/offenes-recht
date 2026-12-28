@@ -63,7 +63,7 @@ Live: https://offenesrecht.at (eigener Server, seit 9.11.2026 getrennt von MILEI
 - Betriebszugang nur über den Konnektor „OR“ mit festen Aktionen.
 
 ## Offen
-- **Speicherplatz (28.12.2026):** Platte 9,6 GB, 0,4 GB frei; Datenbank 1,5 GB. Jedes Einspielen braucht vorher rund 1,5 GB für die Sicherung. Größerer Server wird vom Auftraggeber organisiert.
+- **Speicherplatz (28.12.2026):** Platte 9,6 GB, 0,4 GB frei; Datenbank 1,5 GB. Jedes Einspielen braucht vorher rund 1,5 GB für die Sicherung. Größerer Server wird vom User organisiert. Normtexte bleiben ungepackt (Entscheidung 22.12.2026).
 - Bot „Morphie“ erfasst die Stellungnahmen zu Begutachtungsentwürfen (über 6.000 Beiträge; gewollt).
 - Codier-Bot soll Einheiten mit `before` statt vollständigem Neuladen abrufen (Hinweis an Grok).
 - Trägerschaft und ID Austria; alten MILEI-Server abschalten; Datenbanksicherung außerhalb des Servers.
