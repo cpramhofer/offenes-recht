@@ -163,7 +163,7 @@ function werkRegister(d){
   const opt = (list, cur, all) => `<option value="">${all}</option>` + list.map(([v,l,n]) => `<option value="${esc(v)}" ${cur===v?"selected":""}>${esc(l)}${n!==undefined?` (${nf(n)})`:""}</option>`).join("");
   return `<div class="seg" role="group" aria-label="Register">${Object.entries(RKIND).map(([id,[l]]) => `<button type="button" data-regkind="${id}" aria-pressed="${r.kind===id}">${esc(l)} <span class="n">${nf(K[id].total)}</span></button>`).join("")}</div>
     <p class="reglead">${lead}</p>
-    <form id="regform" class="regform">
+    <form id="rgsearch" class="regform">
       <label class="rw">Wörter im Text <input name="q" type="search" value="${esc(r.q)}" placeholder="z. B. Aufbewahrung Rechnung"></label>
       <label class="rw">Rechtsvorschrift <input name="law" type="search" value="${esc(r.law)}" placeholder="z. B. GewO, BAO, ArbeitnehmerInnenschutz"></label>
       <label>Art <select name="cat">${opt(k.cats.map(c => [c.id, c.label, c.n]), r.cat, "alle")}</select></label>
@@ -182,8 +182,8 @@ function regRead(f){ const r = regState(); ["q","law","cat","who","min","max","s
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-regkind],[data-regmore],[data-reglaw]"); if (!b) return; const r = regState();
   if (b.dataset.regkind){ Object.assign(r, {kind:b.dataset.regkind, cat:"", min:"", max:"", sort:""}); regLoad(); }
-  else if (b.dataset.reglaw){ r.law = b.dataset.reglaw; regLoad().then(() => { const f = $("regform"); if (f) f.scrollIntoView({block:"start"}); }); }
+  else if (b.dataset.reglaw){ r.law = b.dataset.reglaw; regLoad().then(() => { const f = $("rgsearch"); if (f) f.scrollIntoView({block:"start"}); }); }
   else { r.offset = S.werk.register.items.length; b.disabled = true; regLoad(true); }
 });
-document.addEventListener("submit", e => { if (e.target.id==="regform"){ e.preventDefault(); regRead(e.target); regLoad(); } });
-document.addEventListener("change", e => { const f = e.target.closest && e.target.closest("#regform"); if (f && e.target.tagName==="SELECT"){ regRead(f); regLoad(); } });
+document.addEventListener("submit", e => { if (e.target.id==="rgsearch"){ e.preventDefault(); regRead(e.target); regLoad(); } });
+document.addEventListener("change", e => { const f = e.target.closest && e.target.closest("#rgsearch"); if (f && e.target.tagName==="SELECT"){ regRead(f); regLoad(); } });
