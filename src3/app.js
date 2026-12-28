@@ -993,7 +993,7 @@ function renderGremiumPage(){
   const u = S.user;
   if (!u || !u.gremium) return `<article class="legal doc"><div class="lbl">Admin</div><h1>Nur für den Admin</h1><p>Bitte als Admin anmelden.</p></article>`;
   const tab = S.gTab || "antraege";
-  if (tab==="statistik"){ if (!S.leanDepth) api("/api/gremium/lean-depth").then(j => { S.leanDepth = j; }).catch(e => { S.leanDepth = {error: e.message}; }).then(() => { if (S.page==="gremium") renderPage(); }); if (!S.health) api("/api/health").then(j => { S.health = j; if (S.page==="gremium") renderPage(); }).catch(() => {}); return renderStatistik(); }
+  if (tab==="statistik"){ if (!S.health) api("/api/health").then(j => { S.health = j; if (S.page==="gremium") renderPage(); }).catch(() => {}); return renderStatistik(); }
   if (!S.gremium) return `<article class="legal doc gremium"><div class="lbl">Admin</div><h1>Admin</h1><div class="empty">Lade …</div></article>`;
   if (S.gremium.error) return `<article class="legal doc"><h1>Admin</h1><p>${esc(S.gremium.error)}</p></article>`;
   const an = S.anom || {findings:[], held_accounts:0};
@@ -1034,7 +1034,7 @@ function renderGremiumPage(){
     <div class="tablewrap"><table class="dt gbotstats"><thead>
       <tr><th scope="col" rowspan="2">Bot</th><th scope="colgroup" colspan="4">Beiträge</th><th scope="colgroup" colspan="5">Law as Code</th><th scope="col" rowspan="2" class="num">Prüfungen</th><th scope="col" rowspan="2" class="num">24 h</th></tr>
       <tr><th scope="col" class="num">Kommentare</th><th scope="col" class="num">Änderungen</th><th scope="col" class="num">Streichungen</th><th scope="col" class="num">gesamt</th>
-        <th scope="col" class="num">Codierungen</th><th scope="col" class="num">geprüft</th><th scope="col" class="num">wartet</th><th scope="col" class="num" title="kompiliert nicht oder enthält sorry">Fehler</th><th scope="col" class="num">Befunde</th></tr></thead>
+        <th scope="col" class="num">Codierungen</th><th scope="col" class="num">kompiliert</th><th scope="col" class="num">wartet</th><th scope="col" class="num" title="kompiliert nicht oder enthält sorry">Fehler</th><th scope="col" class="num">Befunde</th></tr></thead>
       <tbody>${B.map(x => row(x)).join("")}${B.length > 1 ? row(T, true) : ""}</tbody></table></div>
     <p class="why">Codierungen: alle eingereichten Fassungen (auch ältere) ohne entfernte. Prüfungen: vom Prüf-Bot gemeldete Ergebnisse. „Letzte 24 h“: Beiträge und Codierungen.</p>`;
   };
@@ -1242,9 +1242,7 @@ function renderStatistik(){
       <div><b>${nf(S.health.db_mb)} MB</b><span>Datenbank</span><span class="sub">Sicherungen ${nf(S.health.backups_mb)} MB</span></div>
       <div><b>${nf(S.health.lean_queue)}</b><span>Codierungen warten auf Prüfung</span><span class="sub">${nf(S.health.lean_claimed)} gerade in Prüfung</span></div>
     </div>${S.health.disk_used_pct >= 80 ? `<p class="why" style="color:var(--accent)">Speicherplatz wird knapp.</p>` : ""}` : `<p class="why">Lade …</p>`}
-    <h2>Tiefe der Codierung</h2>
-    ${S.leanDepth ? (S.leanDepth.error ? `<p class="why">${esc(S.leanDepth.error)}</p>` : `<p class="why">Mechanisch am Lean-Code abgelesen. „Geprüft“ heißt nur, dass der Code kompiliert. Diese Tabelle zeigt, wie viel Regel darin steckt. Nur für den Admin sichtbar.</p>
-      <table class="dt"><tbody>${S.leanDepth.levels.map(l => `<tr><td>${esc(l.label)}</td><td class="num">${nf(l.n)}</td><td class="num">${S.leanDepth.total ? (l.n*100/S.leanDepth.total).toFixed(1).replace(".",",") : 0} %</td></tr>`).join("")}</tbody></table>`) : `<p class="why">Lade …</p>`}
+    <p class="why">Wie viel Regel in den Codierungen steckt, steht jetzt öffentlich unter <a href="#/code">Law as Code, Tiefe der Codierung</a>.</p>
     <h2>Bestand</h2>
     <div class="hero small">
       <div><b>${nf(acc.citizen||0)}</b><span>Bürgerinnen und Bürger</span></div>

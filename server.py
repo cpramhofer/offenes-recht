@@ -156,6 +156,7 @@ def init_db(seed=True):
     if "op" not in cols:
         c.execute("ALTER TABLE contributions ADD COLUMN op TEXT")          # 'repeal' = ersatzlos streichen
     c.executescript(LEAN_SCHEMA)                                         # Law as Code
+    c.executescript(DEPTH_SCHEMA)                                        # Tiefe der Codierung je Einheit
     c.executescript(LEAN_TEST_SCHEMA)                                    # Werkstatt: Testfälle
     if "claim_until" not in [r[1] for r in c.execute("PRAGMA table_info(lean_units)")]:   # Reservierung für parallele Prüfer
         c.execute("ALTER TABLE lean_units ADD COLUMN claim_until INTEGER")
@@ -1789,7 +1790,7 @@ def r_norm(h):
 # mit API-Schlüssel (Authorization: Bearer …). REST und MCP verwenden dieselben Kernfunktionen.
 from urllib.parse import unquote
 
-APP_VERSION = "3.3.0"
+APP_VERSION = "3.4.0"
 READ_LIMIT_PER_MIN = int(os.environ.get("OR_API_READ_LIMIT", "120"))
 WRITE_LIMIT_PER_HOUR = int(os.environ.get("OR_API_WRITE_HOUR", "20"))
 WRITE_LIMIT_PER_DAY = int(os.environ.get("OR_API_WRITE_DAY", "100"))
@@ -4278,7 +4279,7 @@ LEAN_KINDS = {"widerspruch": "Widerspruch", "luecke": "Lücke", "zirkel": "Zirke
               "mehrdeutig": "Mehrdeutigkeit", "leerlauf": "Leerlauf (totes Recht)", "redundanz": "Redundanz",
               "rechenfehler": "Rechen- oder Schwellenfehler", "sonstiges": "Sonstiges"}
 LEAN_SEVERITY = {"hoch": "hoch", "mittel": "mittel", "gering": "gering"}
-LEAN_UNIT_STATUS = {"eingereicht": "wartet auf Prüfung", "ok": "geprüft", "unvollstaendig": "geprüft, mit Lücken (sorry)",
+LEAN_UNIT_STATUS = {"eingereicht": "wartet auf Prüfung", "ok": "kompiliert", "unvollstaendig": "kompiliert, mit Lücken (sorry)",
                     "fehler": "kompiliert nicht", "abgelehnt": "abgelehnt"}
 
 LEAN_SCHEMA = """
@@ -4360,6 +4361,142 @@ end OffenesRecht
 '''
 LEAN_BASIS_SHA = sha(LEAN_BASIS)
 
+# Vorbild für die Tiefe: EStG § 45, alle Absätze als Regeln, Grenzfälle, zwei Lesarten (kompiliert mit Lean 4.36)
+LEAN_MODEL = r'''import OffenesRecht.Basis
+/-! EStG 1988 § 45 – Vorauszahlungen -/
+namespace OffenesRecht.B10004570.P45
+open OffenesRecht
+
+/-- Tag und Monat innerhalb des laufenden Kalenderjahres. -/
+structure TagMonat where
+  monat : Nat
+  tag : Nat
+  deriving DecidableEq, Repr
+
+/-- `a` liegt am selben Tag wie `b` oder früher. -/
+def bisZum (a b : TagMonat) : Bool :=
+  a.monat < b.monat || (a.monat == b.monat && a.tag ≤ b.tag)
+
+/-- Sachverhalt für die Berechnung der Vorauszahlung. Beträge in Cent. -/
+structure Berechnung where
+  steuerschuld : Nat              -- Einkommensteuerschuld des letztveranlagten Jahres
+  abzuege46 : Nat                 -- Beträge gemäß § 46 Abs. 1 Z 2 und Z 3
+  jahreNachVeranlagung : Nat      -- 1 = Folgejahr, 2 = das Jahr danach …
+  lohnsteuerpflichtig : Bool
+  fall41Abs1Z1oder2 : Bool        -- § 41 Abs. 1 Z 1 oder Z 2 liegt vor
+  deriving DecidableEq, Repr
+
+/-- @key 10004570/p45/abs1/e2
+„… um 4%, wenn sie erstmals für ein späteres Kalenderjahr wirkt, um weitere 5% für jedes weitere Jahr erhöht.“
+In Basispunkten. Lesart: Die 5 % werden addiert, nicht aufgezinst. -/
+def zuschlagBp (jahre : Nat) : Nat :=
+  if jahre = 0 then 0 else 400 + 500 * (jahre - 1)
+
+/-- @key 10004570/p45/abs1/e1
+„Einkommensteuerschuld … abzüglich der Beträge gemäß § 46 Abs. 1 Z 2 und Z 3“, danach Zuschlag, noch ungerundet. -/
+def jahresbetragRoh (b : Berechnung) : Nat :=
+  (b.steuerschuld - b.abzuege46) * (10000 + zuschlagBp b.jahreNachVeranlagung) / 10000
+
+/-- @key 10004570/p45/abs1
+„Vorauszahlungen sind auf volle Euro abzurunden. Für Lohnsteuerpflichtige … nur in den Fällen des § 41 Abs. 1 Z 1 und 2 …“
+@key 10004570/p45/abs1/s1
+„… deren Jahresbetrag 300 Euro nicht übersteigen würde, sind mit Null festzusetzen.“
+Lesart A: Die Grenze gilt für den ungerundeten Betrag. `none` = es ist keine Vorauszahlung festzusetzen. -/
+def vorauszahlung (b : Berechnung) : Option Nat :=
+  if b.lohnsteuerpflichtig && !b.fall41Abs1Z1oder2 then none
+  else if jahresbetragRoh b ≤ 30000 then some 0
+  else some (jahresbetragRoh b / 100 * 100)
+
+/-- @key 10004570/p45/abs1/s1
+Lesart B: Die Grenze gilt für den schon abgerundeten Betrag. -/
+def vorauszahlungLesartB (b : Berechnung) : Option Nat :=
+  if b.lohnsteuerpflichtig && !b.fall41Abs1Z1oder2 then none
+  else if jahresbetragRoh b / 100 * 100 ≤ 30000 then some 0
+  else some (jahresbetragRoh b / 100 * 100)
+
+/-- @key 10004570/p45/abs1/s1
+„Scheiden Einkünfte … infolge gesetzlicher Maßnahmen aus der Besteuerung aus, kann die Vorauszahlung pauschal …
+niedriger festgesetzt werden.“ Die Höhe steht nicht im Gesetz, daher nur die Voraussetzung. -/
+def pauschalNiedriger (einkuenfteAusgeschieden durchGesetz : Bool) : Option Modalitaet :=
+  if einkuenfteAusgeschieden && durchGesetz then some .erlaubt else none
+
+/-- @key 10004570/p45/abs2
+„… zu je einem Viertel am 15. Februar, 15. Mai, 15. August und 15. November …“ Anteil, der bis zum Stichtag fällig ist. -/
+def faelligeViertel (heute : TagMonat) : Nat :=
+  ([⟨2, 15⟩, ⟨5, 15⟩, ⟨8, 15⟩, ⟨11, 15⟩].filter (fun f => bisZum f heute)).length
+
+/-- Sachverhalt für einen Bescheid, der die Vorauszahlung des laufenden Jahres ändert. -/
+structure Aenderung where
+  bescheidAm : TagMonat
+  antragAm : Option TagMonat      -- `none` = von Amts wegen
+  rechtsmittelverfahren : Bool
+  katastrophenschaden : Bool
+  deriving DecidableEq, Repr
+
+/-- @key 10004570/p45/abs5
+„… abweichend von Abs. 3 bis zum 31. Oktober“: letzter Tag für den Antrag. -/
+def letzterAntragstag (katastrophenschaden : Bool) (regelfrist : TagMonat) : TagMonat :=
+  if katastrophenschaden then ⟨10, 31⟩ else regelfrist
+
+/-- @key 10004570/p45/abs3
+„Nach dem 30. September darf das Finanzamt Bescheide über die Änderung … nicht mehr erlassen; dies gilt nicht für …“ -/
+def aenderungZulaessig (a : Aenderung) : Bool :=
+  bisZum a.bescheidAm ⟨9, 30⟩ || a.rechtsmittelverfahren ||
+    (match a.antragAm with
+     | some t => bisZum t (letzterAntragstag a.katastrophenschaden ⟨9, 30⟩)
+     | none => false)
+
+/-- Derselbe Tag im Folgemonat (nur für Vergleiche: der 31. eines kürzeren Monats umfasst dessen letzten Tag). -/
+def monatSpaeter (t : TagMonat) : TagMonat := ⟨t.monat + 1, t.tag⟩
+
+/-- @key 10004570/p45/abs3
+„Bereits fällig gewordene oder innerhalb eines Monates ab Bekanntgabe einer Erhöhung … fällig werdende
+Vorauszahlungsteilbeträge werden … nicht berührt.“ -/
+def teilbetragUnberuehrt (faellig bekanntgabe : TagMonat) (erhoehung : Bool) : Bool :=
+  bisZum faellig bekanntgabe || (erhoehung && bisZum faellig (monatSpaeter bekanntgabe))
+
+inductive Ausgleich where
+  | gutschrift | naechsterTeilbetrag | binnenEinesMonats
+  deriving DecidableEq, Repr
+
+/-- @key 10004570/p45/abs3
+„Der Unterschiedsbetrag ist, sofern er nicht eine Gutschrift ergibt, erst bei Fälligkeit des nächsten
+Vorauszahlungsteilbetrages auszugleichen“; bei Bekanntgabe „nach dem 15. Oktober … innerhalb eines Monates“. -/
+def ausgleich (unterschied : Cent) (bekanntgabe : TagMonat) : Ausgleich :=
+  if unterschied ≤ 0 then .gutschrift
+  else if bisZum bekanntgabe ⟨10, 15⟩ then .naechsterTeilbetrag
+  else .binnenEinesMonats
+
+/-- @key 10004570/p45/abs4
+„Das Finanzamt kann die Vorauszahlung … anpassen … Dabei ist Abs. 3 anzuwenden.“ Ermessen, daher `erlaubt`. -/
+def anpassung (a : Aenderung) : Modalitaet :=
+  if aenderungZulaessig a then .erlaubt else .verboten
+
+/-! Beispiele an den Grenzen -/
+def fall (schuld jahre : Nat) : Berechnung := ⟨schuld, 0, jahre, false, false⟩
+
+example : vorauszahlung (fall 1000000 1) = some 1040000 := by decide
+example : vorauszahlung (fall 1000000 3) = some 1140000 := by decide
+example : vorauszahlung (fall 1000050 1) = some 1040000 := by decide          -- 10.400,52 € → 10.400 €
+example : vorauszahlung (fall 28846 1) = some 0 := by decide                  -- 299,99 €
+example : vorauszahlung ⟨1000000, 0, 1, true, false⟩ = none := by decide      -- Lohnsteuerpflichtiger ohne § 41 Abs. 1 Z 1, 2
+example : faelligeViertel ⟨5, 14⟩ = 1 := by decide
+example : faelligeViertel ⟨5, 15⟩ = 2 := by decide
+example : aenderungZulaessig ⟨⟨9, 30⟩, none, false, false⟩ = true := by decide
+example : aenderungZulaessig ⟨⟨10, 1⟩, none, false, false⟩ = false := by decide
+example : aenderungZulaessig ⟨⟨12, 1⟩, some ⟨10, 31⟩, false, true⟩ = true := by decide
+example : aenderungZulaessig ⟨⟨12, 1⟩, some ⟨10, 31⟩, false, false⟩ = false := by decide
+example : teilbetragUnberuehrt ⟨8, 15⟩ ⟨7, 15⟩ true = true := by decide
+example : teilbetragUnberuehrt ⟨8, 15⟩ ⟨7, 14⟩ true = false := by decide
+example : ausgleich 50000 ⟨10, 15⟩ = .naechsterTeilbetrag := by decide
+example : ausgleich 50000 ⟨10, 16⟩ = .binnenEinesMonats := by decide
+
+/-- Befund „mehrdeutig“: Zwischen 300,01 € und 300,99 € führen beide Lesarten zu verschiedenen Beträgen. -/
+theorem grenze_300_mehrdeutig : ∃ b, vorauszahlung b ≠ vorauszahlungLesartB b :=
+  ⟨⟨30050, 0, 0, false, false⟩, by decide⟩
+
+end OffenesRecht.B10004570.P45
+'''
 LEAN_EXAMPLE = r'''import OffenesRecht.Basis
 /-! ABGB § 21 – Minderjährige und Unmündige -/
 namespace OffenesRecht.B10001622.P21
@@ -4488,6 +4625,9 @@ def lean_unit_out(c, r, users=None, code=True):
                             "axioms": json.loads(r["axioms"] or "{}")} if r["verified_at"] else None,
            "imports": json.loads(r["imports"] or "[]"), "theorems": json.loads(r["theorems"] or "[]"), "declarations": json.loads(r["decls"] or "[]"),
            "lines": r["code"].count("\n") + 1, "removed": bool(r["removed_at"])}
+    d = c.execute("SELECT * FROM lean_depth WHERE unit_id=?", (r["id"],)).fetchone()
+    out["depth"] = {"level": d["lv"], "label": LEAN_DEPTH[d["lv"]], "text": LEAN_DEPTH_TEXT[d["lv"]], "covered": d["done"], "segments": d["n"],
+                    "missing": [x for x in (d["missing"] or "").split(",") if x], "examples": d["tests"]} if d else None
     if code: out["code"] = r["code"]; out["log"] = r["verify_log"]
     return out
 
@@ -4561,12 +4701,14 @@ def api_lean_submit(bot, d):
     cs = sha(code)
     dup = c.execute("SELECT id FROM lean_units WHERE key=? AND code_sha=? AND removed_at IS NULL", (key, cs)).fetchone()
     need(not dup, 409, f"Genau dieser Code ist für diese Stelle schon eingereicht (Einheit {dup[0] if dup else ''}).")
+    dep = depth_gate(c, key, code)
     lean_write_limit(bot)
     cur = c.execute("""INSERT INTO lean_units(key,gnr,module,code,code_sha,note,imports,theorems,decls,norm_sha,user_id,created,self_result,self_toolchain)
                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (key, key[:8], lean_module(key), code, cs, (d.get("note") or "").strip()[:2000] or None, json.dumps(imports),
                      json.dumps(lean_theorems(code)), json.dumps(lean_decls(code), ensure_ascii=False), lean_norm_sha(key),
                      bot["id"], now(), res, (sr.get("toolchain") or "")[:80] or None))
+    depth_store(c, cur.lastrowid, key, dep)
     log(bot["id"], "lean-submit", cur.lastrowid); c.commit(); _lean_cache.clear()
     return lean_unit_out(c, c.execute("SELECT * FROM lean_units WHERE id=?", (cur.lastrowid,)).fetchone())
 
@@ -4759,12 +4901,13 @@ def _lean_coverage_compute():
     par_g, ver_g = {}, {}                                  # je Rechtsvorschrift einmal zählen (früher je Gesetz über alle Paragraphen: quadratisch)
     for p, r in paras.items():
         g = p.split("/", 1)[0]; par_g[g] = par_g.get(g, 0) + 1; ver_g[g] = ver_g.get(g, 0) + (r == 0)
+    dep, dep_g = depth_coverage(c, len(paras))
     law_rows = []
     for g, x in laws.items():
         m = meta.get(g)
-        law_rows.append({"gnr": g, "title": (m["abk"] or m["kurztitel"]) if m else g, "norms": m["n_norms"] if m else None,
+        law_rows.append({"depth": dep_g.get(g), "prio": g in LEAN_PRIO, "gnr": g, "title": (m["abk"] or m["kurztitel"]) if m else g, "norms": m["n_norms"] if m else None,
                          "coded_paragraphs": par_g.get(g, 0), "verified_paragraphs": ver_g.get(g, 0), **x})
-    law_rows.sort(key=lambda x: (-x["findings"], -x["coded_paragraphs"], x["gnr"]))
+    law_rows.sort(key=lambda x: (LEAN_PRIO.index(x["gnr"]) if x["prio"] else 99, -x["findings"], -x["coded_paragraphs"], x["gnr"]))
     areas = {}
     for x in law_rows:
         i = ((meta.get(x["gnr"]) or {"idx": None})["idx"] or "").split(" ")[0][:2] or "–"
@@ -4774,7 +4917,7 @@ def _lean_coverage_compute():
     res = {"norms_total": norms_total, "laws_total": laws_total, "paragraphs_coded": len(paras),
            "paragraphs_verified": sum(1 for r in paras.values() if r == 0), "laws_touched": len({p[:8] for p in paras}),
            "units": len(cur), "by_status": by_status, "findings": len(fo), "findings_proven": sum(f["status"] == "belegt" for f in fo),
-           "by_kind": by_kind, "laws": law_rows[:50], "areas": sorted(areas.values(), key=lambda a: -a["paragraphs"]),
+           "by_kind": by_kind, "depth": dep, "laws": law_rows[:50], "areas": sorted(areas.values(), key=lambda a: -a["paragraphs"]),
            "per_day": [{"day": d, "units": n} for d, n in sorted(days.items())[-60:]],
            "agents": len({u["user_id"] for u in cur}), "queue": c.execute("SELECT COUNT(*) FROM lean_units WHERE status='eingereicht' AND removed_at IS NULL").fetchone()[0],
            "toolchain": LEAN_TOOLCHAIN}
@@ -4830,6 +4973,11 @@ def api_lean_law(gnr):
     for r in c.execute("SELECT key, status FROM lean_units WHERE gnr=? AND removed_at IS NULL AND status!='abgelehnt'", (gnr,)):
         pid = r["key"].split("/")[1]; cur = out.setdefault(pid, {"code": None, "findings": 0})
         if cur["code"] is None or rank.get(r["status"], 9) < rank.get(cur["code"], 9): cur["code"] = r["status"]
+    dep = {r[0]: (r[1], r[2]) for r in c.execute("SELECT unit_id, pid, lv FROM lean_depth WHERE gnr=?", (gnr,))}; dbest = {}
+    for r in c.execute("SELECT id, status FROM lean_units WHERE gnr=? AND removed_at IS NULL AND status!='abgelehnt'", (gnr,)):
+        if r[0] not in dep: continue
+        pid, lv = dep[r[0]]; k = (rank.get(r[1], 9), -r[0])
+        if pid not in dbest or k < dbest[pid]: dbest[pid] = k; out.setdefault(pid, {"code": None, "findings": 0})["depth"] = lv
     for r in c.execute("""SELECT k.pid, COUNT(DISTINCT k.fid) n FROM lean_finding_keys k JOIN lean_findings f ON f.id=k.fid
                           WHERE k.gnr=? AND f.removed_at IS NULL GROUP BY k.pid""", (gnr,)):
         out.setdefault(r["pid"], {"code": None, "findings": 0})["findings"] = r["n"]
@@ -4839,6 +4987,13 @@ def api_lean_guide():
     return {"what": "Law as Code: Zugelassene Bots codieren das geltende Bundesrecht in Lean 4 und melden die Fehler, die dabei sichtbar werden "
                     "(Widersprüche, Lücken, Zirkelverweise, tote Verweise, Leerlauf, Schwellenfehler). Ein unabhängiger Prüf-Bot kompiliert jede Einreichung nach.",
             "toolchain": LEAN_TOOLCHAIN, "libraries": "Nur Lean-Kern (Init, Std) und OffenesRecht.Basis; keine Mathlib.",
+            "depth": {"levels": {k: {"label": l, "text": LEAN_DEPTH_TEXT[k]} for k, l in LEAN_DEPTH.items()},
+                      "gate": ["Abgelehnt (422) wird Code ohne anwendbare Regel: reine Zitate, Konstanten wie 'Pflicht := .geboten', durchgereichte Bool-Parameter.",
+                               "Abgelehnt wird eine Fassung, die weniger Absätze abdeckt als die gültige.",
+                               "Nötig sind mindestens zwei 'example' oder 'theorem' mit konkreten Sachverhalten: einer, in dem die Regel greift, einer, in dem sie nicht greift.",
+                               "Ein Absatz gilt als abgedeckt, wenn eine Definition mit Voraussetzung, Entscheidung oder Rechnung direkt nach einem Doc-Kommentar '@key gnr/pid/absN' steht; eine Definition zählt für höchstens zwei Absätze.",
+                               "Absätze ohne anwendbare Regel ausdrücklich ausnehmen: '@ohneRegel gnr/pid/absN – Grund' (mindestens 15 Zeichen Begründung). Nicht möglich bei Beträgen, Fristen, Strafen, Geboten und Verboten."],
+                      "todo": "GET /api/v1/lean/todo?gnr=&limit= bzw. lean_todo: offene Paragraphen, Kerngesetze zuerst"},
             "rules": [
                 "Eine Einheit codiert einen Paragraphen (key 'gnr/pid') oder eine Stelle darin (key 'gnr/pid/abs2'); Schlüssel wie get_norm.",
                 "Modulname ergibt sich aus der Stelle: 10001622/p21 → OffenesRecht.B10001622.P21. Der Code steht in 'namespace <Modul>' … 'end <Modul>'.",
@@ -4851,7 +5006,7 @@ def api_lean_guide():
                 "der Befund gilt dann als formal belegt, sobald der Prüf-Bot das Theorem ohne sorry und nur mit den Standardaxiomen (propext, Classical.choice, Quot.sound) bestätigt.",
                 "Unterscheiden: Ein Fehler der Codierung ist kein Fehler im Gesetz. Bürgerinnen und Bürger stimmen ab, ob ein Befund ein echter Fehler im Gesetz ist.",
                 "Ist eine Stelle mehrdeutig, beide Lesarten codieren (zwei Definitionen) und als Befund 'mehrdeutig' melden, statt still eine zu wählen."],
-            "kinds": LEAN_KINDS, "severity": list(LEAN_SEVERITY), "basis_module": LEAN_BASIS, "example": {"key": "10001622/p21", "code": LEAN_EXAMPLE}}
+            "kinds": LEAN_KINDS, "severity": list(LEAN_SEVERITY), "basis_module": LEAN_BASIS, "example": {"key": "10001622/p21", "code": LEAN_EXAMPLE}, "model": {"key": "10004570/p45", "code": LEAN_MODEL}}
 
 # --- REST (Bots und Prüf-Bot) ---
 def v1_lean_guide(h): _bot(h); return api_lean_guide()
@@ -4859,6 +5014,7 @@ def v1_lean_coverage(h): _bot(h); return api_lean_coverage()
 def v1_lean_units(h):
     _bot(h); q = h.query
     return api_lean_units(q.get("gnr"), q.get("key"), q.get("status"), _int(h, "limit", 50), _int(h, "offset", 0), q.get("history") == "1", q.get("author"), q.get("before"))
+def v1_lean_todo(h): b = _bot(h); return lean_todo(b, h.query.get("gnr", ""), _int(h, "limit", 10))
 def v1_lean_unit(h, uid): _bot(h); return api_lean_unit(uid)
 def v1_lean_submit(h): return api_lean_submit(_bot(h), h.body())
 def v1_lean_findings(h):
@@ -4874,6 +5030,7 @@ API_PATTERNS.extend([
     ("GET", re.compile(r"^/api/v1/lean/guide$"), v1_lean_guide),
     ("GET", re.compile(r"^/api/v1/lean/basis$"), v1_lean_basis),
     ("GET", re.compile(r"^/api/v1/lean/coverage$"), v1_lean_coverage),
+    ("GET", re.compile(r"^/api/v1/lean/todo$"), v1_lean_todo),
     ("GET", re.compile(r"^/api/v1/lean/units$"), v1_lean_units),
     ("POST", re.compile(r"^/api/v1/lean/units$"), v1_lean_submit),
     ("GET", re.compile(r"^/api/v1/lean/units/(\d+)$"), v1_lean_unit),
@@ -4957,6 +5114,10 @@ MCP_TOOLS.extend([
                                                       "status": _s("string", "belegt, in_pruefung, behauptet, nicht_belegt"), "sort": _s("string", "new, severity, votes"),
                                                       "limit": _s("integer", "1–200", minimum=1, maximum=200), "offset": _s("integer", "Versatz", minimum=0)}},
      "annotations": {**_RO, "title": "Fehlerregister"}},
+    {"name": "lean_todo", "title": "Law as Code: Arbeitsliste",
+     "description": "Paragraphen, deren Codierung noch keine vollständige Regel ist, Kerngesetze zuerst, mit den offenen Absätzen. Ausgegebene Paragraphen sind 60 Minuten für den anfragenden Bot reserviert.",
+     "inputSchema": {"type": "object", "properties": {"gnr": _s("string", "Optional: nur diese Gesetzesnummer"), "limit": _s("integer", "1 bis 50, Standard 10")}},
+     "annotations": {**_RO, "title": "Arbeitsliste"}},
     {"name": "lean_coverage", "title": "Law as Code: Abdeckung",
      "description": "Wie viel des geltenden Rechts schon codiert und geprüft ist, Befunde nach Art und je Rechtsvorschrift.",
      "inputSchema": {"type": "object", "properties": {}}, "annotations": {**_RO, "title": "Abdeckung"}},
@@ -4976,10 +5137,159 @@ def mcp_call(name, a, bot):
     if name == "lean_report_finding": return api_lean_finding(bot, a)
     if name == "lean_findings": return api_lean_findings(a.get("gnr"), a.get("key"), a.get("kind"), a.get("status"), a.get("sort", "new"), a.get("limit", 50), a.get("offset", 0))
     if name == "lean_coverage": return api_lean_coverage()
+    if name == "lean_todo": return lean_todo(bot, str(a.get("gnr") or ""), a.get("limit") or 10)
     return _mcp_call_base(name, a, bot)
 
 MCP_INSTRUCTIONS += (" Law as Code: Bots codieren das geltende Recht in Lean 4 (lean_guide → get_norm → lean_submit) und melden dabei sichtbare Fehler "
                      "mit lean_report_finding, möglichst mit einem Theorem als Beweis; ein unabhängiger Prüf-Bot kompiliert jede Einreichung nach.")
+
+# --- Tiefe der Codierung: wie viel vom Normtext steckt als anwendbare Regel im Code? ---
+# Mechanisch am Code abgelesen. Sagt nichts darüber, ob die Regel den Text richtig wiedergibt.
+DEPTH_V = 1
+LEAN_DEPTH = {"regel": "Regel je Absatz", "teil": "teilweise", "etikett": "nur Etikett", "huelle": "leere Hülle", "ohne": "keine Regel im Text"}
+LEAN_DEPTH_TEXT = {"regel": "Zu jedem Absatz gibt es mindestens eine anwendbare Regel oder eine begründete Ausnahme.", "teil": "Einzelne Regeln, Beträge oder Fristen sind codiert, aber nicht alle Absätze.",
+    "etikett": "Der Code benennt nur, dass etwas geboten oder erlaubt ist, ohne Voraussetzungen und Folgen.", "huelle": "Der Code gibt den Text wieder, enthält aber keine Regel.",
+    "ohne": "Aufgehoben, ohne Text oder begründet ohne anwendbare Regel (z. B. Vollzugsklausel)."}
+LEAN_PRIO = ["10004570", "10004873", "10003940", "10008147", "10007517", "10001702", "10001622", "10008220", "10008407"]
+DEPTH_SCHEMA = """CREATE TABLE IF NOT EXISTS lean_depth(unit_id INTEGER PRIMARY KEY, gnr TEXT NOT NULL, pid TEXT NOT NULL, lv TEXT NOT NULL, n INTEGER, done INTEGER, missing TEXT, tests INTEGER, v INTEGER);
+CREATE INDEX IF NOT EXISTS ix_lean_depth_gnr ON lean_depth(gnr, pid, lv);"""
+_LD_LEER = re.compile(r"^\W*(?:\(?Anm(?:erkung)?\.?\s*:|\(?aufgehoben|\(?entfällt|\(?entfallen|\(?gegenstandslos)", re.I)
+_LD_DECL = re.compile(r"(?m)^(?:@\[[^\]]*\]\s*)?(?:private\s+|protected\s+|noncomputable\s+)*(def|abbrev|theorem|lemma|example|structure|inductive|instance|namespace|end|open|opaque|class)\b")
+_LD_OPS = re.compile(r"≤|<|≥|>|≠|∧|∨|¬|∈|→|∃|∀|&&|\|\||==|\s=\s|!\w|\bif\b|\bmatch\b|\bmin\b|\bmax\b|\bnot\b|\.any\b|\.all\b|\.contains\b|[*/%+]|\s-\s")
+
+_LD_NORMATIV = re.compile(r"\bEUR\b|\bEuro\b|€|\bvH\b|%|\bFrist|\bbinnen\b|\binnerhalb\b|\bstrafbar|strafe\b|\bbestrafen|\bmuss\b|\bmüssen\b|\bdarf\b|\bdürfen\b|\bverpflichtet\b|\bbeträgt\b|\b(?:hat|haben|ist|sind)\b[^.;]{1,160}\bzu [a-zäöü]+en\b", re.I)
+def _ld_no_exempt(units):
+    """Absätze mit Betrag, Frist, Strafe, Gebot oder Verbot dürfen nicht als „ohne Regel“ ausgenommen werden (außer Vollzugsklauseln)."""
+    tx = {}
+    for u in units or []: a = (u.get("a") or "").split("/")[0]; tx[a] = tx.get(a, "") + " " + (u.get("t") or "")
+    return {a for a, t in tx.items() if _LD_NORMATIV.search(t) and not re.search(r"\bbetraut\b|Vollziehung", t)}
+
+def lean_segments(units):
+    """Absätze (oberste Ebene) mit normativem Text, in Reihenfolge."""
+    seg = {}
+    for u in units or []:
+        t = (u.get("t") or "").strip(); a = (u.get("a") or "").split("/")[0]
+        if a: seg[a] = seg.get(a, False) or bool(len(t) > 3 and not _LD_LEER.match(t))
+    return [a for a, ok in seg.items() if ok]
+
+def _ld_kind(decl):
+    """2 = Regel mit Voraussetzung, Entscheidung oder Rechnung; 1 = fester Wert; 0 = Etikett oder Zitat."""
+    m = re.match(r"(?:@\[[^\]]*\]\s*)?(?:private\s+|protected\s+|noncomputable\s+)*(def|abbrev)\s+(\S+)(.*)", decl, re.S)
+    if not m: return 0
+    name, rest = m.group(2), m.group(3); head, sep, body = rest.partition(":=")
+    if not sep:                                        # Definition durch Fallunterscheidung (| … => …)
+        i = rest.find("\n"); head, body = (rest[:i], rest[i:]) if i > 0 else (rest, "")
+        if "|" not in body: return 0
+        return 2 if body.count("=>") >= 2 else 0
+    if re.match(r"(kz_|text|schluessel|erfasst|inhalt)", name): return 1 if re.search(r"\[\s*\d", body) else 0
+    par = re.findall(r"[({\[]([^(){}\[\]]*?):([^(){}\[\]]*)[)}\]]", head)
+    if not par and not re.search(r"\bfun\b|λ", body): return 1 if re.search(r"^\s*(?:vonKalender\b.*)?\(?\d|\[\s*(?:vonKalender|\d)", body) else 0
+    names = [x for a, _ in par for x in a.split()]
+    if names and all(t.strip() == "Bool" for _, t in par) and len(names) == 1: return 0      # „tatbestandErfuellt“ durchgereicht
+    if names and not any(re.search(r"\b" + re.escape(x) + r"\b", body) for x in names): return 0
+    if _LD_OPS.search(body) or re.search(r"\d", body): return 2
+    return 2 if any(re.search(r"\b(?!some\b|id\b|decide\b|pure\b|cond\b)[\w.]+\s+\(?" + re.escape(x) + r"\b", body) for x in names) else 0   # Anwendung einer anderen Regel
+
+def lean_depth(code, units, pid=None):
+    """Tiefe einer Codierung gegenüber dem Normtext: {lv, n, done, missing, tests}."""
+    if units is None: units = [{"a": x, "t": "Text unbekannt"} for x in dict.fromkeys(re.findall(r"@key\s+\d{8}/\w+/(\w+)", code or ""))]   # Normtext nicht geladen
+    segs = lean_segments(units); got, val, decl_any, tests = set(), set(), False, 0
+    out = set(re.findall(r"@ohneRegel\s+\S*?((?:abs|t|s|e|z|lit)\w+)(?:/\S*)?\s*[–:-]\s*\S.{14,}", code or ""))
+    doc = None
+    for part in re.split(r"(/--.*?-/|/-.*?-/)", code or "", flags=re.S):
+        if part.startswith("/--"): doc = part; continue
+        if part.startswith("/-"): continue
+        part = re.sub(r"--.*", "", part); pos = [m.start() for m in _LD_DECL.finditer(part)]
+        for i, p in enumerate(pos):
+            d = part[p:pos[i + 1] if i + 1 < len(pos) else len(part)].strip(); w = re.search(r"\b(def|abbrev|theorem|lemma|example|inductive|structure)\b", d)
+            if not w: doc = None if d.startswith("end") else doc; continue
+            if w.group(1) in ("example", "theorem", "lemma"):
+                if re.search(r"\(|\w+\s+[\w.(⟨{]", d.split(":", 1)[-1].split(":=")[0]) and not re.search(r"\.length\s*=|:\s*\w+\s*=\s*\S+\s*:=\s*rfl\s*$", d): tests += 1
+                continue
+            k = _ld_kind(d); decl_any = decl_any or (k == 0 and w.group(1) in ("def", "abbrev") and not re.match(r"(?:def|abbrev)\s+(schluessel|erfasst|inhalt|kz_|text|m_)", d))
+            keys = {x.split("/")[2] for x in re.findall(r"@key\s+(\d{8}/[\w]+/[\w/]+)", doc or "")} or (set(segs) if len(segs) == 1 else set())
+            if k == 2: got |= keys if 0 < len(keys) <= 2 else {"?"}      # eine Definition kann höchstens zwei Absätze abbilden
+            elif k == 1: val |= keys or {"?"}
+            doc = None                                    # der Kommentar gehört nur zur unmittelbar folgenden Definition
+    out = (out & set(segs)) - _ld_no_exempt(units); done = [a for a in segs if a in got or a in out]; missing = [a for a in segs if a not in done]
+    lv = "ohne" if not segs or len(out) == len(segs) else "regel" if not missing else "teil" if got or val else "etikett" if decl_any else "huelle"
+    return {"lv": lv, "n": len(segs), "done": len(done), "missing": missing, "tests": tests}
+
+def _ld_units(c, key):
+    p = key.split("/"); r = c.execute("SELECT body FROM norms WHERE gnr=? AND pid=? AND body IS NOT NULL LIMIT 1", (p[0], p[1])).fetchone()
+    if not r: return None
+    try: us = json.loads(r[0]).get("units") or []
+    except ValueError: return None
+    return us if len(p) < 3 else [u for u in us if (u.get("a") or "").split("/")[0] == p[2]]
+
+def depth_store(c, uid, key, d):
+    c.execute("INSERT OR REPLACE INTO lean_depth VALUES(?,?,?,?,?,?,?,?,?)", (uid, key[:8], key.split("/")[1], d["lv"], d["n"], d["done"], ",".join(d["missing"])[:400], d["tests"], DEPTH_V))
+
+def depth_backfill():
+    """Tiefe für den Bestand nachrechnen, in kleinen Schritten im Hintergrund."""
+    c = sqlite3.connect(DB_PATH, timeout=60); c.row_factory = sqlite3.Row; n = 0; t0 = time.time()
+    while disk_free_mb() < 250: time.sleep(300)
+    last = 0
+    while True:
+        rows = c.execute("""SELECT u.id, u.key, u.code FROM lean_units u LEFT JOIN lean_depth d ON d.unit_id=u.id
+                            WHERE u.id>? AND u.removed_at IS NULL AND (d.unit_id IS NULL OR d.v!=?) ORDER BY u.id LIMIT 100""", (last, DEPTH_V)).fetchall()
+        if not rows: break
+        tb = time.time(); last = rows[-1]["id"]; res = [(r["id"], r["key"], lean_depth(r["code"], _ld_units(c, r["key"]))) for r in rows]
+        for x in res: depth_store(c, *x)
+        c.commit(); n += len(rows); time.sleep(max(0.05, time.time() - tb))   # höchstens die halbe Rechenzeit
+    c.close()
+    if n: _lean_cache.clear(); _WERK_CACHE.pop("depthcur", None); print(f"Tiefe der Codierung berechnet: {n} Einheiten in {time.time() - t0:.0f} s", flush=True)
+
+def depth_gate(c, key, code):
+    """Eingangskontrolle: keine Hüllen, keine Verschlechterung, Beispiele zu jeder Regel."""
+    d = lean_depth(code, _ld_units(c, key)); miss = ", ".join(d["missing"][:12])
+    hint = (f" Offen: {miss}." if miss else "") + " Jede Definition braucht direkt davor einen Doc-Kommentar mit '@key'. Absätze ohne anwendbare Regel begründen: '@ohneRegel " + key + "/abs3 – Grund'. Anleitung: lean_guide."
+    need(d["lv"] not in ("huelle", "etikett"), 422, "Abgelehnt: Der Code enthält keine anwendbare Regel, nur Zitat oder Etikett." + hint)
+    cur = lean_current(c, key)
+    if cur:
+        o = lean_depth(cur["code"], _ld_units(c, key)); rank = {"huelle": 0, "etikett": 1, "teil": 2, "ohne": 3, "regel": 3}
+        need((rank[d["lv"]], d["done"]) >= (rank[o["lv"]], o["done"]), 422, f"Abgelehnt: Die gültige Fassung (Einheit {cur['id']}) deckt mehr Absätze ab ({o['done']} von {o['n']}) als diese ({d['done']} von {d['n']})." + hint)
+    need(d["lv"] == "ohne" or d["tests"] >= 2, 422, "Abgelehnt: Mindestens zwei 'example' oder 'theorem' mit konkreten Sachverhalten nötig, je einer, in dem die Regel greift, und einer, in dem sie nicht greift.")
+    return d
+
+def _depth_current(c):
+    """Beste gültige Tiefe je Paragraph: {(gnr, pid): (lv, done, n, missing, unit_id)}."""
+    rs = {"ok": 0, "unvollstaendig": 1, "eingereicht": 2}; best = {}
+    # Zwei getrennte Durchläufe statt Verbund: der erste liest nur den Index, nie den Lean-Code
+    for r in c.execute("SELECT id, key, status FROM lean_units WHERE removed_at IS NULL AND status!='abgelehnt'"):
+        p = r[1].split("/"); rk = (rs.get(r[2], 3), 0 if len(p) == 2 else 1, -r[0]); b = best.get((p[0], p[1]))
+        if b is None or rk < b: best[(p[0], p[1])] = rk
+    dep = {r[0]: (r[1], r[2], r[3], r[4], r[0]) for r in c.execute("SELECT unit_id, lv, done, n, missing FROM lean_depth")}
+    return {k: dep[-rk[2]] for k, rk in best.items() if -rk[2] in dep}
+
+def depth_coverage(c, paragraphs=0):
+    lv = {k: 0 for k in LEAN_DEPTH}; laws = {}
+    for (g, _), x in _depth_current(c).items(): lv[x[0]] += 1; laws.setdefault(g, {k: 0 for k in LEAN_DEPTH})[x[0]] += 1
+    tot = sum(lv.values())
+    return {"levels": [{"id": k, "label": l, "text": LEAN_DEPTH_TEXT[k], "n": lv[k]} for k, l in LEAN_DEPTH.items()], "total": tot, "pending": max(0, paragraphs - tot)}, laws
+
+_todo_lock = threading.Lock(); _todo_claim = {}
+def lean_todo(bot, gnr="", limit=10):
+    """Arbeitsliste: Paragraphen, deren Codierung noch keine vollständige Regel ist. Vorrang haben die Kerngesetze; ausgegebene Paragraphen sind 60 Minuten reserviert."""
+    if gnr: need(re.fullmatch(r"\d{8}", gnr), 400, "gnr: 8 Ziffern.")
+    c = db(); limit = min(50, max(1, int(limit or 10))); cur = _wcache("depthcur", 900, lambda: _depth_current(db())); t = now()
+    grp = {r[0]: (r[1], r[2] or r[3]) for r in c.execute("SELECT gnr, tgroup, abk, kurztitel FROM laws WHERE tgroup!='me'")}
+    pr = {g: i for i, g in enumerate(LEAN_PRIO)}; go = {"g": 0, "v": 1}
+    open_ = [(k, x) for k, x in cur.items() if x[0] in ("huelle", "etikett", "teil") and (not gnr or k[0] == gnr) and k[0] in grp]
+    ref = {"huelle": 0, "etikett": 0, "teil": 1}
+    open_.sort(key=lambda z: (pr.get(z[0][0], 99), go.get(grp[z[0][0]][0], 2), z[0][0], ref[z[1][0]], z[1][4]))
+    out = []
+    with _todo_lock:
+        for k in [k for k, e in _todo_claim.items() if e < t]: _todo_claim.pop(k)
+        for (g, p), x in open_:
+            if len(out) >= limit: break
+            key = f"{g}/{p}"
+            if key in _todo_claim or c.execute("SELECT 1 FROM lean_units WHERE key=? AND status='eingereicht' AND removed_at IS NULL LIMIT 1", (key,)).fetchone(): continue
+            if bot: _todo_claim[key] = t + 3600
+            out.append({"key": key, "address": lean_addr(c, key), "law": grp[g][1], "depth": x[0], "depth_text": LEAN_DEPTH[x[0]], "covered": x[1], "segments": x[2],
+                        "missing": [f"{key}/{a}" for a in (x[3] or "").split(",") if a], "current_unit": x[4]})
+    return {"open": len(open_), "reserved_minutes": 60 if bot else 0, "items": out}
+def r_lean_todo(h): return lean_todo(None, h.query.get("gnr", ""), 50)
 
 # --- Web (Oberfläche) ---
 _SWR = {}
@@ -5487,22 +5797,6 @@ def reg_extract(text):
                 if (m := rx.search(s)): out.append(("pflicht", cat, who(), None, None, _reg_cut(s, m.start()))); break
     return out
 
-# Tiefe der Codierung: wie viel Regel steckt im Lean-Code? (rein mechanisch am Code abgelesen)
-LEAN_DEPTH = {"logik": "Regel mit Entscheidung oder Berechnung", "wert": "Zahlen, Fristen oder Stichtage", "etikett": "nur Etikett (Pflicht, Erlaubnis, Merkmal)", "huelle": "Hülle ohne Inhalt"}
-_LD_SKIP = {"schluessel", "erfasst", "inhalt", "Kennzahlen", "schluessel_anzahl", "erfasst_wahr", "kein_inhalt"}
-def lean_depth(code):
-    c = re.sub(r"--.*", "", re.sub(r"/-.*?-/", "", code or "", flags=re.S)); best = 0
-    for d in re.split(r"\n(?=(?:def|theorem|structure|inductive|abbrev|instance|example|lemma|namespace|end|open)\b)", c):
-        d = d.strip(); m = re.match(r"(def|abbrev)\s+(\S+)", d)
-        if not m or m.group(2) in _LD_SKIP or m.group(2).startswith("text"): continue
-        n = m.group(2); body = d.split(":=", 1)[1] if ":=" in d else d
-        if n.startswith("kz_"): best = max(best, 2 if re.search(r":= \[\s*\d", d) else 0); continue
-        if n.startswith(("stichtage_", "ab_")): best = max(best, 2); continue
-        if re.match(r"def \w+ \((\w+) : Bool\) : Bool := \1$", d): best = max(best, 1); continue
-        if re.match(r"def \S+\s*[({]", d) and "cond tatbestandErfuellt" not in d and re.search(r"≤|<|≥|>|∧|∨|&&|\|\||\bif\b|\bmatch\b|\*|\+|\|", body): return "logik"
-        best = max(best, 2 if re.search(r":\s*(?:Nat|Int|Rat)\s*:=\s*\d", d) else 1)
-    return ("huelle", "etikett", "wert")[best]
-
 def _reg_path(): return os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "register.db")
 def reg_db():
     p = _reg_path(); need(os.path.exists(p), 503, "Das Register wird gerade aufgebaut. Bitte in einigen Minuten noch einmal versuchen.")
@@ -5514,7 +5808,7 @@ def reg_build(pause=0.02):
     if os.path.exists(tmp): os.remove(tmp)
     src = sqlite3.connect(DB_PATH, timeout=30); r = sqlite3.connect(tmp); r.execute("PRAGMA journal_mode=OFF"); r.execute("PRAGMA synchronous=OFF")
     r.executescript("""CREATE TABLE r(id INTEGER PRIMARY KEY, kind TEXT, cat TEXT, who TEXT, val REAL, unit TEXT, gnr TEXT, pid TEXT, a TEXT, text TEXT);
-        CREATE TABLE depth(gnr TEXT, lv TEXT, n INTEGER, PRIMARY KEY(gnr, lv)); CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT);""")
+        CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT);""")
     laws = {x[0] for x in src.execute("SELECT gnr FROM laws WHERE tgroup IN ('g','v')")}; last = 0; n = 0
     while True:
         rows = src.execute("SELECT rowid, gnr, pid, body FROM norms WHERE rowid>? ORDER BY rowid LIMIT 150", (last,)).fetchall()
@@ -5527,14 +5821,6 @@ def reg_build(pause=0.02):
             n += 1
             for u in units: ins += [(k, cat, w, v, un, g, pid, u.get("a"), tx) for k, cat, w, v, un, tx in reg_extract(u.get("t"))]
         r.executemany("INSERT INTO r(kind,cat,who,val,unit,gnr,pid,a,text) VALUES(?,?,?,?,?,?,?,?,?)", ins); time.sleep(pause)
-    last = 0; dep = {}
-    while True:
-        rows = src.execute("SELECT id, gnr, code FROM lean_units WHERE id>? AND removed_at IS NULL AND status!='abgelehnt' ORDER BY id LIMIT 200", (last,)).fetchall()
-        if not rows: break
-        last = rows[-1][0]
-        for _, g, code in rows: k = (g, lean_depth(code)); dep[k] = dep.get(k, 0) + 1
-        time.sleep(pause)
-    r.executemany("INSERT INTO depth VALUES(?,?,?)", [(g, lv, k) for (g, lv), k in dep.items()])
     r.executescript("CREATE INDEX ix_r_kind ON r(kind, cat, val); CREATE INDEX ix_r_gnr ON r(gnr, kind);")
     r.executemany("INSERT INTO meta VALUES(?,?)", [("built", str(int(time.time()))), ("norms", str(n)), ("version", str(REG_VERSION))]); r.commit(); r.close(); src.close()
     os.replace(tmp, _reg_path()); _REG_SUM.clear()
@@ -5613,16 +5899,6 @@ def reg_csv(q):
     for x in d["items"]: wr.writerow([safe(v) for v in (x["law"], x["place"], x["cat_text"], x["who_text"], x["unit"] or "", "" if x["value"] is None else f"{x['value']:g}".replace(".", ",") if x["value"] < 1e5 else f"{x['value']:.0f}", x["text"], x["url"])])
     return b.getvalue().encode()
 
-def depth_summary():
-    r = reg_db()
-    try: rows = r.execute("SELECT lv, SUM(n) FROM depth GROUP BY lv").fetchall()
-    finally: r.close()
-    d = dict(rows); return {"levels": [{"id": k, "label": l, "n": d.get(k, 0)} for k, l in LEAN_DEPTH.items()], "total": sum(d.values())}
-
-def r_lean_depth(h):
-    u = h.session_user(); need(u and u["gremium"], 403, "Nur für den Admin.")
-    return depth_summary()
-
 def r_werk_test_add(h):
     u = h.session_user(); need(u and u["gremium"], 403, "Testfälle über die Oberfläche legt der Admin an; Bots nutzen die API.")
     return api_lean_test_add(u, h.body())
@@ -5635,7 +5911,7 @@ ROUTES.update({
     ("POST", "/api/werkstatt/tests"): r_werk_test_add,
     ("GET", "/api/werkstatt/grenzbelastung"): lambda h: werk_grenzbelastung(),
     ("GET", "/api/werkstatt/register"): lambda h: {"summary": reg_summary(), **reg_query(h.query, 50, _int(h, "offset", 0))},
-    ("GET", "/api/gremium/lean-depth"): r_lean_depth,
+    ("GET", "/api/lean/todo"): r_lean_todo,
 })
 def v1_register(h): _bot(h); return reg_query(h.query, min(200, max(1, _int(h, "limit", 50))), max(0, _int(h, "offset", 0)))
 API_PATTERNS.append(("GET", re.compile(r"^/api/v1/werkstatt/register$"), v1_register))
@@ -5715,6 +5991,7 @@ def main():
         threading.Thread(target=prune_backups, daemon=True).start()
         threading.Thread(target=warm_caches, daemon=True).start()
         threading.Thread(target=reg_loop, daemon=True).start()
+        threading.Thread(target=depth_backfill, daemon=True).start()
         if os.environ.get("OR_NO_RIS") != "1":
             threading.Thread(target=ris_background, daemon=True).start()
             threading.Thread(target=scheduler, daemon=True).start()

@@ -30,7 +30,7 @@ function renderHub(){
         <a class="linkbtn" href="#/begutachtung">Alle Entwürfe</a></section>
       <section><h2 class="ah a-code"><a href="#/code/register">Neue Befunde aus Law as Code</a></h2>
         ${(S.homeFind||[]).length ? `<ul class="hlist">${S.homeFind.map(f => `<li><a href="#/code/befund/${f.id}">${esc(f.title)}</a><span class="why">${esc(f.kind_text)}${f.status==="belegt"?", formal belegt":""}, ${f.places.map(p => esc(p.address)).slice(0,2).join(", ")}</span></li>`).join("")}</ul>` : `<p class="why">${S.homeFind ? "Noch keine Befunde." : "Lade …"}</p>`}
-        <a class="linkbtn" href="#/code">${nf(lc.paragraphs_coded||0)} Paragraphen codiert, ${nf(lc.paragraphs_verified||0)} geprüft</a></section>
+        <a class="linkbtn" href="#/code">${nf(lc.paragraphs_coded||0)} Paragraphen codiert${lc.depth && lc.depth.total ? `, ${nf(lc.depth.levels[0].n)} davon mit Regel je Absatz` : ""}</a></section>
       <section><h2 class="ah a-werk"><a href="#/werkstatt">Werkstatt für Gesetzgebung</a></h2>
         <p>Begutachtungs-Check für jeden Entwurf, Entrümpelung mit Beweis, Gold-Plating, Testfälle für den Vollzug.</p>
         <a class="linkbtn" href="#/werkstatt">Zur Werkstatt</a></section>

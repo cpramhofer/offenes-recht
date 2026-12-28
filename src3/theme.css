@@ -596,3 +596,22 @@ canvas.mcv{display:block;cursor:pointer;margin-top:3px}
 }
 .regform label:has(select[name=sort]){flex-basis:210px}
 @media (max-width:700px){.regtable td.regtext,.regtable th[scope=row],.regtable td{padding-left:0}}
+
+/* --- Tiefe der Codierung */
+.dp-regel{background:var(--link)}
+.dp-teil{background:color-mix(in srgb,var(--link) 48%,var(--paper))}
+.dp-etikett{background:color-mix(in srgb,var(--link) 20%,var(--paper))}
+.dp-huelle{background:repeating-linear-gradient(45deg,var(--paper) 0 3px,color-mix(in srgb,var(--link) 34%,var(--paper)) 3px 4px)}
+.dp-ohne{background:color-mix(in srgb,var(--muted) 26%,var(--paper))}
+.ldbar{display:flex;height:16px;box-shadow:inset 0 0 0 1px var(--rule);margin:12px 0}
+.ldbar i{display:block;height:100%;min-width:1px}
+.ldcell{min-width:180px}.ldcell .ldbar{height:10px;margin:4px 0}
+.ldlist{list-style:none;margin:0;padding:0;max-width:760px}
+.ldlist li{display:grid;grid-template-columns:14px 1fr auto;gap:12px;align-items:start;padding:8px 0}
+.ldlist li>i,.ldtag i{width:12px;height:12px;display:block;margin-top:5px;box-shadow:inset 0 0 0 1px var(--rule)}
+.ldlist li b,.ldlist li .why{display:block}
+.ldlist .n{text-align:right;font-variant-numeric:tabular-nums}
+.ldnote{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;margin:10px 0}
+.ldtag{display:inline-flex;gap:7px;align-items:center;font-weight:500}.ldtag i{margin:0}
+.sq i.lt{background:linear-gradient(135deg,var(--link) 50%,transparent 50%);box-shadow:inset 0 0 0 1.5px var(--link)}
+.sq i.lx{background:color-mix(in srgb,var(--link) 16%,transparent);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--link) 45%,transparent)}

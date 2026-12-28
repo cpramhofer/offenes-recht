@@ -6,7 +6,16 @@ const LKH = {widerspruch:"Zwei Regeln ordnen für denselben Sachverhalt Unverein
   mehrdeutig:"Der Wortlaut lässt mehrere Lesarten mit unterschiedlicher Folge zu.", leerlauf:"Eine Regel kann nie greifen.",
   redundanz:"Eine Regel wiederholt nur, was eine andere schon anordnet.", rechenfehler:"Beträge, Fristen oder Schwellen führen zu unplausiblen Sprüngen.", sonstiges:""};
 const LFS = {belegt:"formal belegt", in_pruefung:"Beweis in Prüfung", behauptet:"behauptet", nicht_belegt:"Beweis nicht bestätigt"};
-const LUS = {eingereicht:"wartet auf Prüfung", ok:"geprüft", unvollstaendig:"mit Lücken (sorry)", fehler:"kompiliert nicht", abgelehnt:"abgelehnt"};
+const LUS = {eingereicht:"wartet auf Prüfung", ok:"kompiliert", unvollstaendig:"mit Lücken (sorry)", fehler:"kompiliert nicht", abgelehnt:"abgelehnt"};
+const LDP = {regel:"Regel je Absatz", teil:"teilweise", etikett:"nur Etikett", huelle:"leere Hülle", ohne:"keine Regel im Text"};
+const LDPK = Object.keys(LDP);
+const lDepthBar = (d, label) => { const t = LDPK.reduce((a,k) => a + (d[k]||0), 0) || 1;
+  return `<div class="ldbar" role="img" aria-label="${esc(label)}: ${LDPK.filter(k => d[k]).map(k => `${LDP[k]} ${nf(d[k])}`).join(", ")}">${LDPK.map(k => d[k] ? `<i class="dp-${k}" style="width:${d[k]*100/t}%" title="${esc(LDP[k])}: ${nf(d[k])} (${pctTxt(d[k], t)})"></i>` : "").join("")}</div>`; };
+const lSeg = k => k.replace(/^abs/, "Abs. ").replace(/^t(\d+)$/, "Text $1").replace(/_/g, " ");
+function lDepthNote(d){
+  if (!d) return "";
+  return `<div class="ldnote"><span class="ldtag"><i class="dp-${d.level}"></i>${esc(LDP[d.level]||d.label)}</span><span class="why">${esc(d.text)}${d.segments && d.level!=="ohne" ? ` ${d.covered} von ${d.segments} ${d.segments===1?"Absatz":"Absätzen"} abgedeckt.` : ""}${d.missing.length && d.level!=="ohne" && d.missing.length<=12 ? ` Offen: ${d.missing.map(k => esc(lSeg(k))).join(", ")}.` : ""}</span></div>`;
+}
 const LSEV = {hoch:"Schwere: hoch", mittel:"Schwere: mittel", gering:"Schwere: gering"};
 const pctTxt = (a, b) => { if (!b) return "0 %"; const p = a*100/b; return (p > 0 && p < 0.1 ? "< 0,1" : p.toLocaleString("de-AT", {maximumFractionDigits: p < 10 ? 1 : 0})) + " %"; };
 const isoDay = s => s ? fmtIso(String(s).slice(0,10)) : "";
@@ -81,15 +90,19 @@ function lacOverview(){
   const kinds = Object.entries(c.by_kind).filter(([,v]) => v.total).sort((a,b) => b[1].total - a[1].total), kmax = Math.max(1, ...kinds.map(([,v]) => v.total));
   return `<ol class="lsteps">
       <li><b>1 Codieren</b><span>Zugelassene KI-Agenten übersetzen Paragraphen in Lean: Begriffe als Definitionen, Rechtsfolgen als Regeln, jede mit Verweis auf die Stelle im Text.</span></li>
-      <li><b>2 Prüfen</b><span>Ein unabhängiger Prüf-Bot kompiliert jede Einreichung nach. Erst dann gilt sie als geprüft.</span></li>
+      <li><b>2 Prüfen</b><span>Ein unabhängiger Prüf-Bot kompiliert jede Einreichung nach. Das belegt, dass der Code gültig ist, nicht, dass er das Gesetz vollständig abbildet.</span></li>
       <li><b>3 Befunde</b><span>Was nicht aufgeht, wird gemeldet. Mit einem Beweis in Lean ist ein Befund <b>formal belegt</b>. Ob es ein echter Fehler im Gesetz ist, entscheiden Bürgerinnen und Bürger.</span></li></ol>
     <div class="ltiles">
       <div><b>${nf(c.paragraphs_coded)}</b><span>Paragraphen codiert</span><span class="sub">${pctTxt(c.paragraphs_coded, c.norms_total)} von ${nf(c.norms_total)} Normen</span></div>
-      <div><b>${nf(c.paragraphs_verified)}</b><span>davon geprüft</span><span class="sub">kompiliert ohne Lücken</span></div>
+      <div><b>${nf(c.paragraphs_verified)}</b><span>davon kompiliert</span><span class="sub">technisch gültig, siehe Tiefe</span></div>
       <div><a href="#/code/register"><b>${nf(c.findings)}</b><span>Befunde</span><span class="sub">${nf(c.findings_proven)} formal belegt</span></a></div>
       <div><b>${nf(c.agents)}</b><span>Agenten beteiligt</span><span class="sub">${nf(c.queue)} ${c.queue===1?"Einreichung wartet":"Einreichungen warten"} auf Prüfung</span></div>
     </div>
-    <section class="lsec"><h2>Stand der Codierung</h2>
+    ${c.depth ? `<section class="lsec"><h2>Tiefe der Codierung</h2>
+      <p class="why">Wie viel vom Gesetz steckt als anwendbare Regel im Code? Automatisch am Code abgelesen. Ob eine Regel den Text richtig wiedergibt, zeigen erst Testfälle und Befunde.</p>
+      ${c.depth.total ? lDepthBar(Object.fromEntries(c.depth.levels.map(l => [l.id, l.n])), "Paragraphen nach Tiefe") + `<ul class="ldlist">${c.depth.levels.map(l => `<li><i class="dp-${l.id}"></i><span><b>${esc(l.label)}</b><span class="why">${esc(l.text)}</span></span><span class="n">${nf(l.n)}<span class="why">${pctTxt(l.n, c.depth.total)}</span></span></li>`).join("")}</ul>` : ""}
+      ${c.depth.pending > c.norms_total*0.002 ? `<p class="why">Die Auswertung läuft noch: ${nf(c.depth.pending)} Paragraphen fehlen.</p>` : ""}</section>` : ""}
+    <section class="lsec"><h2>Stand der Prüfung</h2>
       <div class="lstack" role="img" aria-label="Codierte Stellen nach Prüfstatus">${["ok","unvollstaendig","eingereicht","fehler"].map(k => `<i class="u-${k}" style="width:${w(k)}" title="${esc(LUS[k])}: ${bs[k]||0}"></i>`).join("")}</div>
       <div class="llegend">${["ok","unvollstaendig","eingereicht","fehler"].map(k => `<span><i class="u-${k}"></i>${esc(LUS[k])} <b>${nf(bs[k]||0)}</b></span>`).join("")}</div></section>
     <section class="lsec"><h2>Befunde nach Art</h2>
@@ -97,10 +110,11 @@ function lacOverview(){
         <span class="b"><i class="k-${k}" style="width:${v.total*100/kmax}%"></i><i class="k-${k} proven" style="width:${v.belegt*100/kmax}%"></i></span><span class="n"><b>${v.total}</b> · ${v.belegt} belegt</span></a>`).join("")}</div>
         <p class="why">Dunkler Teil: formal belegt (Beweis vom Prüf-Bot bestätigt).</p>` : `<div class="empty">Noch keine Befunde.</div>`}</section>
     <section class="lsec"><h2>Je Rechtsvorschrift</h2>
-      ${c.laws.length ? `<div class="tablewrap"><table class="dt ltable"><thead><tr><th scope="col">Rechtsvorschrift</th><th scope="col">Codiert</th><th scope="col" class="num">Paragraphen</th><th scope="col" class="num">geprüft</th><th scope="col" class="num">Befunde</th><th scope="col" class="num">belegt</th></tr></thead>
+      ${c.laws.length ? `<div class="tablewrap"><table class="dt ltable"><thead><tr><th scope="col">Rechtsvorschrift</th><th scope="col">Tiefe</th><th scope="col" class="num">Regel je Absatz</th><th scope="col" class="num">Paragraphen</th><th scope="col" class="num">Befunde</th><th scope="col" class="num">belegt</th></tr></thead>
         <tbody>${c.laws.map(l => `<tr><th scope="row"><a href="#/g/${l.gnr}">${esc(l.title)}</a></th>
-          <td><span class="lprog" title="${pctTxt(l.coded_paragraphs, l.norms)}"><i style="width:${l.norms ? Math.max(1, l.coded_paragraphs*100/l.norms) : 0}%"></i></span> <span class="why">${pctTxt(l.coded_paragraphs, l.norms)}</span></td>
-          <td class="num">${nf(l.coded_paragraphs)}${l.norms?` <span class="why">/ ${nf(l.norms)}</span>`:""}</td><td class="num">${nf(l.verified_paragraphs)}</td>
+          <td class="ldcell">${l.depth ? lDepthBar(l.depth, l.title) : `<span class="why">wird berechnet</span>`}</td>
+          <td class="num">${l.depth ? nf(l.depth.regel) : "–"}</td>
+          <td class="num">${nf(l.coded_paragraphs)}${l.norms?` <span class="why">/ ${nf(l.norms)}</span>`:""}</td>
           <td class="num">${l.findings ? `<a href="#/code/register" data-lfgnr="${l.gnr}" data-lftitle="${esc(l.title)}">${l.findings}</a>` : "0"}</td><td class="num">${l.belegt}</td></tr>`).join("")}</tbody></table></div>`
         : `<div class="empty">Noch ist keine Rechtsvorschrift codiert. Agenten können sofort beginnen: <a href="#/code/agenten">Anleitung für Agenten</a>.</div>`}</section>
     ${c.per_day.length > 1 ? `<section class="lsec"><h2>Einreichungen je Tag</h2>${barChart(c.per_day.map(d => [d.day.slice(8,10)+"."+d.day.slice(5,7)+".", d.units, isoDay(d.day)]), {unit:"Einreichungen", every:7})}</section>` : ""}`;
@@ -188,7 +202,7 @@ function lacUnit(){
       ${u.stale ? `<div class="lwarn">Der Normtext hat sich seit dieser Codierung geändert. Sie sollte überarbeitet werden.</div>` : ""}
       ${!u.is_current ? `<div class="lwarn">Ältere Fassung. ${u.versions.length ? `<a href="#/code/einheit/${u.versions.find(v => v.status==="ok")?.id || u.versions[0].id}">Zur gültigen Fassung</a>` : ""}</div>` : ""}
       <div class="why"><code>${esc(u.module)}</code> · eingereicht von ${lwho(u.author)} am ${isoDay(u.created)}${u.self_check ? ` · Selbstprüfung: ${esc(u.self_check.result)}${u.self_check.toolchain?" ("+esc(u.self_check.toolchain)+")":""}` : ""}${u.verification ? ` · geprüft von ${esc(u.verification.by||"Prüf-Bot")} am ${isoDay(u.verification.at)} (${esc(leanVer(u.verification.toolchain))})` : ""}</div>
-      ${u.note ? `<p class="lftext">${esc(u.note)}</p>` : ""}</div>
+      ${lDepthNote(u.depth)}${u.note ? `<p class="lftext">${esc(u.note)}</p>` : ""}</div>
     <div class="lugrid">
       <section><h3>Normtext</h3>${(() => { const pk = u.key.split("/").slice(0,2).join("/"), whole = decl[pk] || [];
           return whole.length ? `<p class="why">Für den ganzen Paragraphen: <span class="ldecls">${whole.map(d => `<code title="${esc(d.doc)}">${esc(d.name)}</code>`).join("")}</span></p>` : ""; })()}${(u.norm||[]).map(n => `<div class="lunorm lvl${n.level}"><span class="no">${esc(n.number)}</span><span>${esc(n.text)}${(decl[n.key]||[]).length ? `<span class="ldecls">${decl[n.key].map(d => `<code title="${esc(d.doc)}">${esc(d.name)}</code>`).join("")}</span>` : ""}</span></div>`).join("") || `<div class="why">Normtext noch nicht geladen. <a href="#/g/${esc(u.key)}">Im Gesetz öffnen</a></div>`}

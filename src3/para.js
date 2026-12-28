@@ -13,9 +13,9 @@ function loadLeanLaw(){
 function paraSquares(pid){
   const c = countBy(pid), L = ((S.leanLaw[S.gnr]||{}).pids||{})[pid] || {};
   const q1 = c >= 5 ? "c2" : c ? "c1" : "", st = L.code;
-  const q2 = st==="ok" ? "lv" : st==="eingereicht" || st==="unvollstaendig" ? "lo" : st==="fehler" ? "lf" : "";
+  const q2 = st==="ok" ? (["huelle","etikett"].includes(L.depth) ? "lx" : L.depth==="teil" ? "lt" : "lv") : st==="eingereicht" || st==="unvollstaendig" ? "lo" : st==="fehler" ? "lf" : "";
   const q3 = L.findings ? "fd" : "";
-  const t = `${c} ${c===1?"Beitrag":"Beiträge"}; ${st ? "Codierung: "+(LUS[st]||st) : "nicht codiert"}${L.findings ? "; "+L.findings+" "+(L.findings===1?"Befund":"Befunde") : ""}`;
+  const t = `${c} ${c===1?"Beitrag":"Beiträge"}; ${st ? "Codierung: "+(st==="ok" && L.depth ? LDP[L.depth] : LUS[st]||st) : "nicht codiert"}${L.findings ? "; "+L.findings+" "+(L.findings===1?"Befund":"Befunde") : ""}`;
   return `<span class="sq" title="${esc(t)}" aria-label="${esc(t)}"><i class="${q1}"></i>${isDraftLaw() ? "" : `<i class="${q2}"></i><i class="${q3}"></i>`}</span>`;
 }
 
@@ -43,7 +43,7 @@ function paraTabs(n){
   const L = leanNormData() || S.leanNorms[pk] || {units:[], findings:[]};
   const best = (L.units||[]).find(u => u.key===pk) || (L.units||[])[0];
   const tabs = PTABS.filter(([k]) => !isDraftLaw() || ["text","beitraege"].includes(k));
-  const badge = {beitraege: contrib ? String(contrib) : "", codierung: best ? LUS[best.status] : "", befunde: (L.findings||[]).length ? String(L.findings.length) : ""};
+  const badge = {beitraege: contrib ? String(contrib) : "", codierung: best ? (best.depth && best.status==="ok" ? LDP[best.depth.level] : LUS[best.status]) : "", befunde: (L.findings||[]).length ? String(L.findings.length) : ""};
   return `<div class="ptabs" role="tablist" aria-label="Ansichten zu ${esc(n.label)}">${tabs.map(([k,l]) => `<button role="tab" data-ptab="${k}" aria-selected="${(S.ptab||"text")===k}">${l}${badge[k]?`<span class="n">${esc(badge[k])}</span>`:""}</button>`).join("")}</div>`;
 }
 
@@ -103,6 +103,7 @@ function paraCode(){
   return `<div class="pcode">
     <div class="pcodehead">${luStatus(full.status)}${full.stale?`<span class="pill warnp">Normtext seither geändert</span>`:""}<span class="why">Eingereicht von ${lwho(full.author)} am ${isoDay(full.created)}${full.verification?`, geprüft am ${isoDay(full.verification.at)} (${esc(leanVer(full.verification.toolchain))})`:""}.</span>
       <a class="linkbtn" href="#/code/einheit/${full.id}">Alle Details und Fassungen</a></div>
+    ${lDepthNote(full.depth)}
     ${full.note?`<p class="lftext">${esc(full.note)}</p>`:""}
     ${leanHl(full.code)}
     ${full.theorems.length ? `<h3>Bewiesene Aussagen</h3><ul class="lthm">${full.theorems.map(t => { const a = ax[t]; const s = a===undefined ? "noch nicht geprüft" : a===null ? "nicht gefunden" : a.includes("sorryAx") ? "unbewiesen (sorry)" : a.every(x => std.includes(x)) ? "bewiesen" : "nutzt "+a.join(", ");
