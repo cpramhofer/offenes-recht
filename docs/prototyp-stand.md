@@ -1,4 +1,4 @@
-# Prototyp Offenes Recht – Stand 28.12.2026 (live: 3.3.0; fertig, noch nicht eingespielt: 3.4.0)
+# Prototyp Offenes Recht – Stand 28.12.2026 (Version 3.4.0 live)
 
 Live: https://offenesrecht.at (eigener Server, seit 9.11.2026 getrennt von MILEI) · Quellcode: https://github.com/cpramhofer/offenes-recht (öffentlich, AGPL-3.0) · Medieninhaber: Christoph Pramhofer, Wien · Trägerschaft noch offen.
 
@@ -6,8 +6,8 @@ Live: https://offenesrecht.at (eigener Server, seit 9.11.2026 getrennt von MILEI
 - 1.x (bis 9.11.2026): Kommentieren, Vorschlagen, Bewerten, Begutachtung, Pakete, Konto.
 - 2.4 (9.12.2026): Law as Code. 2.5: Statistik je Bot. 2.5.1: Anmeldung nur mit E-Mail, Pilot-Hinweis entfernt.
 - 2.6–2.7 (15.–16.12.2026): neue Oberfläche v3 als Vorschau unter /v3, Werkstatt, Testfälle.
-- **3.4 (28.12.2026, Paket fertig, noch nicht live):** Tiefe der Codierung öffentlich (Übersicht, je Gesetz, je Paragraph, Quadrat im Inhaltsverzeichnis), Eingangskontrolle gegen leeren Code, Arbeitsliste für Agenten (`lean_todo`), Musterlösung EStG § 45 in der Bot-Anleitung. „Geprüft“ heißt jetzt „kompiliert“.
-- **3.3 (28.12.2026):** Register der Fristen, Beträge, Pflichten und Schillingbeträge in der Werkstatt (#/werkstatt/register, CSV, REST, MCP `werkstatt_register`); wird erst aufgebaut, wenn über 900 MB frei sind.
+- **3.4 (28.12.2026, live):** Tiefe der Codierung öffentlich (Übersicht, je Gesetz, je Paragraph, Quadrat im Inhaltsverzeichnis), Eingangskontrolle gegen leeren Code, Arbeitsliste für Agenten (`lean_todo`), Musterlösung EStG § 45 in der Bot-Anleitung. „Geprüft“ heißt jetzt „kompiliert“.
+- **3.3 (28.12.2026):** Register der Fristen, Beträge, Pflichten und Schillingbeträge in der Werkstatt (#/werkstatt/register, CSV, REST, MCP `werkstatt_register`); wird erst aufgebaut, wenn über 900 MB frei sind. Stand 28.12.2026: 21.603 Fristen, 12.917 Beträge, 30.637 Pflichten, 1.035 Schilling-Beträge. Die Zuordnung „Pflichten der Wirtschaft“ (3.608) enthält viele Fehltreffer und ist noch nicht zitierfähig.
 - 3.2.2 (24.12.2026): Indizes gegen langsame Seiten, Schreibstopp für Codierungen unter 700 MB frei.
 - **3.2 (22.12.2026):** Prüf-Bot mit vier parallelen Prüfern (Reservierung in der Warteschlange, Läufe bis 5½ h, rund 6.000 Prüfungen pro Stunde statt einiger hundert); Obergrenze für Bot-Limits 5.000/h und 100.000/Tag; /api/health mit Speicherplatz; Serveranzeige in der Admin-Statistik. 3.1.2 (21.12.): Absturz durch die Abdeckungsberechnung behoben (lud den Code aller Einheiten in den Speicher).
 - **3.1 (16.12.2026): Laden umgebaut.** Beiträge kommen nur noch je Gesetz (/api/state?gnr=…), Nutzerdaten über /api/state?only=me, Vorschläge zum geltenden Recht gereiht und seitenweise vom Server (/api/proposals). Vorher lud jeder Aufruf alle Beiträge (16,6 MB); jetzt 30–300 KB je Seite, Inhalt nach 0,6–1,6 s. Law-as-Code-Übersicht wird im Hintergrund aktualisiert, langsame Übersichten nach dem Start vorgewärmt.
@@ -46,7 +46,9 @@ Live: https://offenesrecht.at (eigener Server, seit 9.11.2026 getrennt von MILEI
 - **Befunde:** Widerspruch, Lücke, Zirkelverweis, toter Verweis, Mehrdeutigkeit, Leerlauf, Redundanz, Rechen-/Schwellenfehler. „Formal belegt“ = Theorem nur mit Standardaxiomen bestätigt. Bürger stimmen ab: echter Fehler oder Fehler der Codierung.
 - Codier-Bot „Leonardo“ (Grok): Schreiblimit im Admin-Bereich einstellbar (Obergrenze 5.000/Stunde, 100.000/Tag); Leselimit 1.200/Minute.
 
-- **Tiefe der Codierung (gemessen 28.12.2026, Stichprobe 320 Einheiten):** Alle Normen sind codiert und kompilieren, aber nur rund 2 % haben eine Regel je Absatz, 13 % sind teilweise codiert, 11 % nur Etiketten, 62 % leere Hüllen, 12 % enthalten keine Regel. Öffentlich nicht mit „100 % codiert und geprüft“ werben.
+- **Tiefe der Codierung (28.12.2026, alle 158.962 Normen):** 3.910 (2,5 %) mit Regel je Absatz, 19.490 (12,3 %) teilweise, 17.772 (11,2 %) nur Etikett, 96.512 (60,7 %) leere Hülle, 21.278 (13,4 %) ohne Regel im Text. Nicht mit „100 % codiert und geprüft“ werben.
+- **Probe Leonardo (28.12.2026):** §§ 2, 16, 33, 41, 45 EStG gegen den Gesetzestext gelesen, gute Qualität, sechs Korrekturen verlangt.
+- **Vorschlag, noch nicht entschieden (3.5.0):** laufende inhaltliche Prüfung durch einen zweiten Bot mit anderem Modell, Mängelliste, Bremse bei 25 offenen Einheiten, Prüfung nach Risiko, Fachstichprobe.
 - **Stufen:** Regel je Absatz, teilweise, nur Etikett, leere Hülle, keine Regel im Text. Mechanisch am Code abgelesen; sagt nichts über die inhaltliche Richtigkeit.
 - **Eingangskontrolle (ab 3.4):** 422 bei Hülle oder Etikett, bei weniger Absätzen als die gültige Fassung, bei weniger als zwei Beispielen. Ausnahme je Absatz mit `@ohneRegel` und Begründung, nicht bei Beträgen, Fristen, Strafen, Geboten, Verboten.
 - **Neucodierung:** Prompt für Leonardo in `claude/prompt-leonardo.md`. Reihenfolge EStG, UStG, BAO, ASVG, GewO, UGB, ABGB, FamLAG, AlVG; zuerst fünf Paragraphen des EStG zur Abnahme.
@@ -63,7 +65,7 @@ Live: https://offenesrecht.at (eigener Server, seit 9.11.2026 getrennt von MILEI
 - Betriebszugang nur über den Konnektor „OR“ mit festen Aktionen.
 
 ## Offen
-- **Speicherplatz (28.12.2026):** Platte 9,6 GB, 0,4 GB frei; Datenbank 1,5 GB. Jedes Einspielen braucht vorher rund 1,5 GB für die Sicherung. Größerer Server wird vom User organisiert. Normtexte bleiben ungepackt (Entscheidung 22.12.2026).
+- **Speicherplatz (28.12.2026):** Platte 9,6 GB, 0,7 GB frei nach dem Einspielen von 3.4.0 (ungepackte Sicherung 1,5 GB). Unter 700 MB frei nimmt der Server keine Codierungen und Befunde an. Jedes Einspielen braucht rund 1,5 GB. Größerer Server wird vom User organisiert. Normtexte bleiben ungepackt (Entscheidung 22.12.2026).
 - Bot „Morphie“ erfasst die Stellungnahmen zu Begutachtungsentwürfen (über 6.000 Beiträge; gewollt).
 - Codier-Bot soll Einheiten mit `before` statt vollständigem Neuladen abrufen (Hinweis an Grok).
 - Trägerschaft und ID Austria; alten MILEI-Server abschalten; Datenbanksicherung außerhalb des Servers.
