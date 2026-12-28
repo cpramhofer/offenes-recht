@@ -1,5 +1,6 @@
 // ---- v3: Werkstatt für Gesetzgebung und Verwaltung
 const WTOOLS = [
+  ["register", "Fristen, Beträge und Pflichten", "Alle Fristen, Schwellenwerte, Strafrahmen und Meldepflichten der Gesetze und Verordnungen des Bundes, durchsuchbar und als Tabelle. Für Kanzleien, Betriebe, Verwaltung und alle, die Bürokratie zählen wollen."],
   ["check", "Begutachtungs-Check", "Für jeden Ministerialentwurf: welche geltenden Paragraphen er ändert, ob sie codiert sind, welche Befunde, Beiträge und Streitpunkte es dazu gibt."],
   ["entruempelung", "Entrümpelung", "Totes Recht, Redundanzen, Zirkel- und tote Verweise mit Beweis; Streichungsvorschläge mit Zustimmung; Vorschriften, die seit Jahrzehnten niemand angefasst hat."],
   ["goldplating", "Gold-Plating", "Wo österreichisches Recht über EU-Vorgaben hinausgeht, gemeldet an der Stelle und mit dem EU-Rechtsakt verknüpft."],
@@ -11,6 +12,7 @@ async function loadWerk(tab, id){
   set(null);
   try {
     if (tab==="start") set(await api("/api/werkstatt"));
+    else if (tab==="register") set(await api("/api/werkstatt/register?" + regQs()));
     else if (tab==="check") set(await api("/api/werkstatt/check" + (id ? "?gnr="+encodeURIComponent(id) : "")));
     else if (tab==="entruempelung") set(await api("/api/werkstatt/entruempelung"));
     else if (tab==="goldplating") set(await api("/api/werkstatt/goldplating"));
@@ -29,11 +31,11 @@ function renderWerk(){
   const d = wdata();
   if (!d) return head + `<div class="empty">${t==="check" && S.wId ? "Der Prüfbericht wird erstellt. Beim ersten Aufruf lädt der Server die geänderten Gesetze aus dem RIS, das dauert bis zu 30 Sekunden." : "Lade …"}</div>`;
   if (d.error) return head + `<div class="empty">${esc(d.error)}</div>`;
-  const body = {start: werkStart, check: S.wId ? werkCheck : werkCheckList, entruempelung: werkJunk, goldplating: werkGold, testfaelle: werkTests, grenzbelastung: werkGrenz}[t](d);
+  const body = {start: werkStart, register: werkRegister, check: S.wId ? werkCheck : werkCheckList, entruempelung: werkJunk, goldplating: werkGold, testfaelle: werkTests, grenzbelastung: werkGrenz}[t](d);
   return head + `<div class="werk">${body}</div>`;
 }
 function werkStart(d){
-  const cnt = {check: `${d.drafts_open} Entwürfe in Begutachtung`, entruempelung: `${d.junk_findings} Befunde, ${d.repeals} Streichungsvorschläge`, goldplating: `${d.gold} Meldungen`,
+  const cnt = {register: d.register ? `${nf(d.register.frist)} Fristen, ${nf(d.register.betrag)} Beträge, ${nf(d.register.pflicht)} Pflichten` : "wird aufgebaut", check: `${d.drafts_open} Entwürfe in Begutachtung`, entruempelung: `${d.junk_findings} Befunde, ${d.repeals} Streichungsvorschläge`, goldplating: `${d.gold} Meldungen`,
     testfaelle: `${Object.values(d.tests||{}).reduce((a,b)=>a+b,0)} Testfälle, davon ${(d.tests||{}).bestanden||0} bestanden`, grenzbelastung: `${d.grenz} Befunde`};
   return `<ul class="wlist">${WTOOLS.map(([k,l,desc]) => `<li><a href="#/werkstatt/${k}"><span class="wl">${esc(l)}</span><span class="wd">${esc(desc)}</span><span class="wn">${esc(cnt[k])}</span></a></li>`).join("")}</ul>
     <p class="why">Die Werkstatt rechnet mit dem, was auf der Plattform vorliegt: Beiträge von Bürgerinnen, Bürgern und Organisationen, die Codierung durch zugelassene Agenten und die offenen Daten von RIS und Parlament. Je mehr codiert ist, desto aussagekräftiger werden die Berichte.</p>`;
@@ -138,3 +140,50 @@ document.addEventListener("submit", async e => {
   try { await api("/api/werkstatt/tests", {key:v("key"), title:v("title"), facts:v("facts"), expected:v("expected"), source:v("source"), code:v("code")}); toast("Testfall angelegt. Der Prüf-Bot prüft ihn beim nächsten Lauf."); await loadWerk("testfaelle"); renderPage(); }
   catch(err){ $("wterr").textContent = err.message; }
 });
+
+// ---- Register: Fristen, Beträge, Pflichten
+const RKIND = {frist:["Fristen","Frist"], betrag:["Beträge und Schwellen","Betrag"], pflicht:["Pflichten","Art"], schilling:["Schilling-Beträge","Betrag"]};
+function regState(){ return S.reg = S.reg || {kind:"frist", cat:"", who:"", q:"", law:"", min:"", max:"", sort:"", offset:0}; }
+function regQs(csv){ const r = regState(), p = new URLSearchParams(); Object.entries(r).forEach(([k,v]) => { if (v && !(csv && k==="offset")) p.set(k, v); }); return p.toString(); }
+async function regLoad(more){
+  const r = regState(), old = (S.werk||{}).register, tok = S.regTok = (S.regTok||0) + 1;
+  if (!more) r.offset = 0;
+  try {
+    const j = await api("/api/werkstatt/register?" + regQs()); if (tok !== S.regTok) return;
+    if (more && old && old.items) j.items = old.items.concat(j.items);
+    S.werk.register = j;
+  } catch(e){ if (tok !== S.regTok) return; toast(e.message); return; }
+  if (S.page==="werkstatt" && S.wTab==="register") renderPage();
+}
+function werkRegister(d){
+  const r = regState(), K = d.summary.kinds, k = K[r.kind], money = r.kind==="betrag" || r.kind==="schilling";
+  const lead = {frist:"Wie viel Zeit das Recht gibt, von „unverzüglich“ bis zu Jahrzehnten.", betrag:"Euro-Beträge im Normtext: Strafrahmen, Freigrenzen, Schwellen, Gebühren.",
+    pflicht:"Was zu melden, nachzuweisen, aufzuzeichnen, aufzubewahren oder zu bewilligen ist. Mit dem Filter „Unternehmen, Arbeitgeber“ wird daraus ein Kataster der Bürokratielasten.",
+    schilling:"Beträge in einer Währung, die es seit 2002 nicht mehr gibt. Vieles davon ist Übergangsrecht, das niemand mehr braucht: ein guter Anfang für die Entrümpelung."}[r.kind];
+  const opt = (list, cur, all) => `<option value="">${all}</option>` + list.map(([v,l,n]) => `<option value="${esc(v)}" ${cur===v?"selected":""}>${esc(l)}${n!==undefined?` (${nf(n)})`:""}</option>`).join("");
+  return `<div class="seg" role="group" aria-label="Register">${Object.entries(RKIND).map(([id,[l]]) => `<button type="button" data-regkind="${id}" aria-pressed="${r.kind===id}">${esc(l)} <span class="n">${nf(K[id].total)}</span></button>`).join("")}</div>
+    <p class="reglead">${lead}</p>
+    <form id="regform" class="regform">
+      <label class="rw">Wörter im Text <input name="q" type="search" value="${esc(r.q)}" placeholder="z. B. Aufbewahrung Rechnung"></label>
+      <label class="rw">Rechtsvorschrift <input name="law" type="search" value="${esc(r.law)}" placeholder="z. B. GewO, BAO, ArbeitnehmerInnenschutz"></label>
+      <label>Art <select name="cat">${opt(k.cats.map(c => [c.id, c.label, c.n]), r.cat, "alle")}</select></label>
+      <label>Betroffen <select name="who">${opt(Object.entries(d.summary.who), r.who, "alle")}</select></label>
+      ${money ? `<label>ab Betrag <input name="min" inputmode="decimal" value="${esc(r.min)}"></label><label>bis Betrag <input name="max" inputmode="decimal" value="${esc(r.max)}"></label>` : ""}
+      ${r.kind!=="pflicht" ? `<label>Reihenfolge <select name="sort">${opt([["hoch", money?"höchster Betrag zuerst":"längste Frist zuerst"],["niedrig", money?"kleinster Betrag zuerst":"kürzeste Frist zuerst"]], r.sort, "nach Rechtsvorschrift")}</select></label>` : ""}
+      <button class="btn" type="submit">Suchen</button></form>
+    <div class="reghead"><b>${nf(d.total)}</b> ${d.total===1?"Fundstelle":"Fundstellen"}${d.total ? `<a href="/api/v1/werkstatt/register.csv?${esc(regQs(true))}" download="offenes-recht-${r.kind}.csv">Als Tabelle herunterladen (CSV${d.total>20000?", die ersten 20.000":""})</a>` : ""}</div>
+    ${d.items.length ? `<div class="tablewrap"><table class="dt regtable"><thead><tr><th scope="col">Stelle</th><th scope="col">${RKIND[r.kind][1]}</th><th scope="col">Textstelle</th></tr></thead><tbody>
+      ${d.items.map(x => `<tr><th scope="row"><a href="#/g/${esc(x.key)}">${esc(x.law)}<br>${esc(x.place)}</a></th><td>${x.unit ? `<b>${esc(x.unit)}</b>` : `<b>${esc(x.cat_text)}</b>`}<div class="why">${x.unit && r.kind!=="frist" ? esc(x.cat_text) : ""}${x.who!=="offen" ? `${x.unit && r.kind!=="frist" ? "<br>" : ""}${esc(x.who_text)}` : ""}</div></td><td class="regtext">${esc(x.text)}</td></tr>`).join("")}</tbody></table></div>
+      ${d.items.length < d.total ? `<button type="button" class="btn ghost" data-regmore>Weitere anzeigen</button>` : ""}` : `<div class="empty">Keine Fundstelle für diese Auswahl. Weniger Wörter oder eine andere Art versuchen.</div>`}
+    <section class="wart"><h2 class="wh">Wo sich ${esc(RKIND[r.kind][0])} häufen</h2><div class="tablewrap"><table class="dt"><tbody>${k.top.map(t => `<tr><th scope="row"><button type="button" class="linkbtn" data-reglaw="${esc(t.title)}">${esc(t.title)}</button></th><td class="num">${nf(t.n)}</td></tr>`).join("")}</tbody></table></div></section>
+    <p class="why">Maschinell aus ${nf(d.summary.norms)} geltenden Normen gelesen, Stand ${isoDay(d.summary.built)}. Gezählt werden Textstellen in Gesetzen und Verordnungen, auch Übergangsrecht; Staatsverträge und Kundmachungen fehlen. Fristen, die sich nur aus einem Verweis ergeben, erkennt das Register nicht, und die Zuordnung der Betroffenen ist eine Näherung. Maßgeblich ist der Gesetzestext. Keine Rechtsberatung. Schnittstelle: <code>/api/v1/werkstatt/register</code></p>`;
+}
+function regRead(f){ const r = regState(); ["q","law","cat","who","min","max","sort"].forEach(n => { if (f.elements[n]) r[n] = f.elements[n].value.trim(); }); }
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-regkind],[data-regmore],[data-reglaw]"); if (!b) return; const r = regState();
+  if (b.dataset.regkind){ Object.assign(r, {kind:b.dataset.regkind, cat:"", min:"", max:"", sort:""}); regLoad(); }
+  else if (b.dataset.reglaw){ r.law = b.dataset.reglaw; regLoad().then(() => { const f = $("regform"); if (f) f.scrollIntoView({block:"start"}); }); }
+  else { r.offset = S.werk.register.items.length; b.disabled = true; regLoad(true); }
+});
+document.addEventListener("submit", e => { if (e.target.id==="regform"){ e.preventDefault(); regRead(e.target); regLoad(); } });
+document.addEventListener("change", e => { const f = e.target.closest && e.target.closest("#regform"); if (f && e.target.tagName==="SELECT"){ regRead(f); regLoad(); } });

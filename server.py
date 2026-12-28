@@ -1105,6 +1105,8 @@ class Handler(BaseHTTPRequestHandler):
                 return mcp_http(self)
             if path.startswith("/api/v1/"):
                 bump("api")
+                if method == "GET" and path == "/api/v1/werkstatt/register.csv":
+                    _bot(self); return self.send_raw(200, "text/csv; charset=utf-8", reg_csv(self.query))
                 for m, rx, fn in API_PATTERNS:
                     mt = rx.match(path)
                     if mt and m == method:
@@ -1787,7 +1789,7 @@ def r_norm(h):
 # mit API-Schlüssel (Authorization: Bearer …). REST und MCP verwenden dieselben Kernfunktionen.
 from urllib.parse import unquote
 
-APP_VERSION = "3.2.2"
+APP_VERSION = "3.3.0"
 READ_LIMIT_PER_MIN = int(os.environ.get("OR_API_READ_LIMIT", "120"))
 WRITE_LIMIT_PER_HOUR = int(os.environ.get("OR_API_WRITE_HOUR", "20"))
 WRITE_LIMIT_PER_DAY = int(os.environ.get("OR_API_WRITE_DAY", "100"))
@@ -5362,7 +5364,9 @@ def werk_overview():
         gold = c.execute("SELECT COUNT(*) FROM contributions WHERE gold=1 AND removed_at IS NULL").fetchone()[0]
         tests = dict(c.execute("SELECT status, COUNT(*) FROM lean_tests WHERE removed_at IS NULL GROUP BY status").fetchall())
         gb = c.execute("SELECT COUNT(*) FROM lean_findings WHERE removed_at IS NULL AND (kind='rechenfehler' OR theorem LIKE '%renzbelast%')").fetchone()[0]
-        return {"drafts_open": drafts, "junk_findings": junk, "repeals": rep, "gold": gold, "tests": tests, "grenz": gb}
+        try: reg = {k: v["total"] for k, v in reg_summary()["kinds"].items()}
+        except ApiError: reg = None
+        return {"drafts_open": drafts, "junk_findings": junk, "repeals": rep, "gold": gold, "tests": tests, "grenz": gb, "register": reg}
     return _wcache("overview", 120, f)
 
 # REST (frei lesbar) und MCP
@@ -5401,7 +5405,223 @@ def mcp_call(name, a, bot):
     a = a or {}
     if name == "lean_add_test": return api_lean_test_add(bot, a)
     if name == "werkstatt_check": return werk_check(str(a.get("gnr", "")))
+    if name == "werkstatt_register":
+        try: off = max(0, int(a.get("offset") or 0))
+        except (TypeError, ValueError): raise ApiError(400, "offset muss eine Zahl sein.")
+        return reg_query({k: str(v) for k, v in a.items() if v not in (None, "")}, 40, off)
     return _mcp_call_werk(name, a, bot)
+
+# ---------- Werkstatt: Register der Fristen, Beträge und Pflichten ----------
+# Liest die am Server liegenden Normtexte (Gesetze und Verordnungen) maschinell aus. Unabhängig von der Lean-Codierung.
+# Eigene Datei register.db neben der Datenbank: jederzeit neu ableitbar, daher nicht Teil der Sicherungen.
+REG_VERSION = 1
+REG_KINDS = {"frist": "Fristen", "betrag": "Beträge und Schwellen", "pflicht": "Melde- und Aufzeichnungspflichten", "schilling": "Schilling-Beträge"}
+REG_CATS = {
+    "frist": {"tage": "Tage", "wochen": "Wochen", "monate": "Monate", "jahre": "Jahre", "unverzueglich": "unverzüglich"},
+    "betrag": {"strafe": "Strafrahmen", "grenze": "Grenze oder Schwelle", "sonst": "sonstiger Betrag"},
+    "pflicht": {"melden": "melden, anzeigen", "vorlegen": "vorlegen, nachweisen", "aufzeichnen": "aufzeichnen, dokumentieren",
+                "aufbewahren": "aufbewahren", "offenlegen": "veröffentlichen, kennzeichnen", "bewilligung": "Bewilligung einholen"},
+    "schilling": {"strafe": "Strafrahmen", "grenze": "Grenze oder Schwelle", "sonst": "sonstiger Betrag"}}
+REG_WHO = {"wirtschaft": "Unternehmen, Arbeitgeber", "staat": "Behörden, Gerichte", "offen": "nicht zugeordnet"}
+_RZW = {"ein": 1, "eine": 1, "einem": 1, "einer": 1, "eines": 1, "zwei": 2, "zweier": 2, "drei": 3, "dreier": 3, "vier": 4, "fünf": 5, "sechs": 6, "sieben": 7,
+        "acht": 8, "neun": 9, "zehn": 10, "elf": 11, "zwölf": 12, "vierzehn": 14, "fünfzehn": 15, "achtzehn": 18, "zwanzig": 20, "vierundzwanzig": 24,
+        "dreißig": 30, "sechzig": 60, "neunzig": 90}
+_RN = r"\d{1,3}(?:[.\s\u00a0]\d{3})+(?:,\d+)?|\d+(?:,\d+)?"
+_RMUL = r"(?:\s*(Millionen|Million|Mio\.?|Milliarden|Milliarde|Mrd\.?))?"
+_R_SENT = re.compile(r"(?<=[a-zäöüß)“]{4})[.;]\s+(?=[A-ZÄÖÜ„(])")
+_R_FRIST = re.compile(r"\b(binnen|innerhalb|innert|spätestens|längstens|frühestens|mindestens|vor Ablauf|nach Ablauf)\b[^.;,]{0,45}?\b(\d{1,3}|" + "|".join(sorted(_RZW, key=len, reverse=True))
+                      + r")\s+(?:\w+en\s+)?(Werktag|Arbeitstag|Kalendertag|Tag|Woche|Monat|Jahr)(?:e|en|es|s|n)?\b", re.I)
+_R_EUR = re.compile(rf"(?:(?:€|EUR|Euro)\s*({_RN}){_RMUL})|(?:({_RN}){_RMUL}\s*(?:€|EUR\b|Euro\b))")
+_R_ATS = re.compile(rf"(?:\b(?:S|ATS|Schilling)\s+({_RN}){_RMUL}(?![.\d]))|(?:({_RN}){_RMUL}\s*(?:S(?![\w./-]|\s*\d)|ATS\b|Schilling\b))")
+_R_STRAFE = re.compile(r"[Gg]eldstrafe|[Vv]erwaltungsübertretung|zu bestrafen|[Oo]rdnungsstrafe|[Zz]wangsstrafe|[Mm]utwillensstrafe|Geldbuße")
+_R_GRENZE = re.compile(r"übersteig|überschreit|unterschreit|nicht mehr als|höchstens|mindestens|bis zu|ab einem|\bGrenze|grenze\b|[Hh]öchstbetrag|[Mm]indestbetrag|[Ff]reibetrag|[Ff]reigrenze|erreich|über\s+(?:€|EUR|\d)")
+_R_PFL = [("aufbewahren", re.compile(r"aufzubewahren|aufbewahrt werden")),
+          ("aufzeichnen", re.compile(r"aufzuzeichnen|zu dokumentieren|festzuhalten|(?:Aufzeichnung|Verzeichnis|Buch|Bücher|Register|Protokoll|Evidenz|Nachweis)\w*[^.;]{0,80}?\bzu führen|zu protokollieren")),
+          ("melden", re.compile(r"anzuzeigen|zu melden|mitzuteilen|bekannt\s?zu\s?geben|bekanntzugeben|zu verständigen|anzumelden|abzumelden|zu unterrichten|zu informieren|Anzeige zu erstatten|Meldung zu erstatten|zu berichten|Bericht zu erstatten")),
+          ("vorlegen", re.compile(r"vorzulegen|zu übermitteln|nachzuweisen|beizubringen|einzureichen|vorzuweisen|glaubhaft zu machen|beizulegen|anzuschließen")),
+          ("offenlegen", re.compile(r"offenzulegen|zu veröffentlichen|zu kennzeichnen|auszuhängen|ersichtlich zu machen|auszuzeichnen")),
+          ("bewilligung", re.compile(r"\b(?:bedarf|bedürfen)\b[^.;]{0,120}?\b(?:Bewilligung|Genehmigung|Zulassung|Konzession|Zustimmung der Behörde)"))]
+_R_MODAL = re.compile(r"\b(?:hat|haben|ist|sind|bedarf|bedürfen|müssen|muss|verpflichtet)\b")
+_R_WIRT = re.compile(r"Unternehme[rn]|Unternehmung|Unternehmen\b|Arbeitgeber|Dienstgeber|Gewerbetreibend|Gewerbeinhaber|Betreiber|Hersteller|Erzeuger|Importeur|Einführer|Inverkehrbringer|Händler|Lieferant|Abgabepflichtig|Steuerpflichtig|Betriebsinhaber|Lehrberechtigt|Kreditinstitut|Versicherungsunternehm|Emittent|Dienstleister|Bauherr|Verpflichtete[rn]? Unternehm|Inhaber(?:in)? (?:der|des|einer|eines) \w*(?:betrieb|anlage|bewilligung|gewerbe|konzession)", re.I)
+_R_STAAT = re.compile(r"\b(?:[Dd]ie|[Dd]as|[Jj]ede|[Jj]edes)\s+(?:[a-zäöüß]\w*\s){0,2}?\w*(?i:behörden?|gericht|amt|ministerium|anwaltschaft|direktion|kammer|agentur|kommission)\b"
+                      r"|(?:^|\b)[Dd](?:er|ie)\s+(?:Bundesminister|Landeshauptmann|Landeshauptfrau|Bürgermeister|Bundeskanzler|Rechnungshof|Landesregierung|Bundesregierung)\w*|\bBehörden\s+haben|\w*[Bb]ehörde\s+hat\b")
+
+def _reg_num(s, mul):
+    v = float(re.sub(r"[.\s\u00a0]", "", s).replace(",", ".")) if re.search(r"[.\s\u00a0]\d{3}", s) else float(s.replace(",", "."))
+    m = (mul or "").lower()
+    return v * (1e9 if m.startswith(("milliard", "mrd")) else 1e6 if m.startswith(("million", "mio")) else 1)
+
+def _reg_cut(t, i, n=250):
+    if len(t) <= n: return t
+    a = max(0, min(i - n // 2, len(t) - n)); a = 0 if a == 0 else t.find(" ", a) + 1
+    b = min(len(t), a + n); b = len(t) if b >= len(t) else t.rfind(" ", a, b)
+    return ("… " if a else "") + t[a:b] + (" …" if b < len(t) else "")
+
+def reg_extract(text):
+    """Fundstellen in einem Absatz: Liste (kind, cat, who, wert, einheit, ausschnitt)."""
+    out = []; tag = {"tag": 1, "werktag": 1, "arbeitstag": 1, "kalendertag": 1, "woche": 7, "monat": 30, "jahr": 365}
+    for s in _R_SENT.split(text or ""):
+        s = s.strip()
+        if len(s) < 25: continue
+        who = lambda: "staat" if (m := _R_STAAT.search(s)) and not ((w := _R_WIRT.search(s)) and w.start() < m.start()) else "wirtschaft" if _R_WIRT.search(s) else "offen"
+        seen = set()
+        for m in _R_FRIST.finditer(s):
+            z = m.group(2).lower(); n = int(z) if z.isdigit() else _RZW[z]; u = m.group(3).lower()
+            if (n, u) in seen or n == 0: continue
+            seen.add((n, u)); cat = {"woche": "wochen", "monat": "monate", "jahr": "jahre"}.get(u, "tage")
+            pl = {"tag": ("Tag", "Tage"), "werktag": ("Werktag", "Werktage"), "arbeitstag": ("Arbeitstag", "Arbeitstage"), "kalendertag": ("Kalendertag", "Kalendertage"), "woche": ("Woche", "Wochen"), "monat": ("Monat", "Monate"), "jahr": ("Jahr", "Jahre")}[u]
+            out.append(("frist", cat, who(), n * tag[u], f"{n} {pl[n != 1]}, {m.group(1).lower().replace('ablauf', 'Ablauf')}", _reg_cut(s, m.start())))
+        if (m := re.search(r"\bunverzüglich\b|\bohne unnötigen Aufschub\b", s)): out.append(("frist", "unverzueglich", who(), 0, "unverzüglich", _reg_cut(s, m.start())))
+        for kind, rx in (("betrag", _R_EUR), ("schilling", _R_ATS)):
+            got = set()
+            for m in rx.finditer(s):
+                try: v = _reg_num(m.group(1) or m.group(3), m.group(2) or m.group(4))
+                except ValueError: continue
+                if v in got or v <= 0: continue
+                if kind == "schilling" and "chilling" not in m.group(0) and (v < 50 or re.search(r"B[lL]\.|BlNr|\d{4},? (?:[IVX]+ )?$|Slg|ABl|L \d|C \d", s[max(0, m.start() - 70):m.start()] if m.group(1) else "")): continue   # „RGBl. I S 712“ ist eine Seite
+                got.add(v); near = s[max(0, m.start() - 110):m.end() + 50]
+                cat = "strafe" if _R_STRAFE.search(s) else "grenze" if _R_GRENZE.search(near) else "sonst"
+                out.append((kind, cat, who(), v, m.group(0).strip(), _reg_cut(s, m.start())))
+        if _R_MODAL.search(s):
+            for cat, rx in _R_PFL:
+                if (m := rx.search(s)): out.append(("pflicht", cat, who(), None, None, _reg_cut(s, m.start()))); break
+    return out
+
+# Tiefe der Codierung: wie viel Regel steckt im Lean-Code? (rein mechanisch am Code abgelesen)
+LEAN_DEPTH = {"logik": "Regel mit Entscheidung oder Berechnung", "wert": "Zahlen, Fristen oder Stichtage", "etikett": "nur Etikett (Pflicht, Erlaubnis, Merkmal)", "huelle": "Hülle ohne Inhalt"}
+_LD_SKIP = {"schluessel", "erfasst", "inhalt", "Kennzahlen", "schluessel_anzahl", "erfasst_wahr", "kein_inhalt"}
+def lean_depth(code):
+    c = re.sub(r"--.*", "", re.sub(r"/-.*?-/", "", code or "", flags=re.S)); best = 0
+    for d in re.split(r"\n(?=(?:def|theorem|structure|inductive|abbrev|instance|example|lemma|namespace|end|open)\b)", c):
+        d = d.strip(); m = re.match(r"(def|abbrev)\s+(\S+)", d)
+        if not m or m.group(2) in _LD_SKIP or m.group(2).startswith("text"): continue
+        n = m.group(2); body = d.split(":=", 1)[1] if ":=" in d else d
+        if n.startswith("kz_"): best = max(best, 2 if re.search(r":= \[\s*\d", d) else 0); continue
+        if n.startswith(("stichtage_", "ab_")): best = max(best, 2); continue
+        if re.match(r"def \w+ \((\w+) : Bool\) : Bool := \1$", d): best = max(best, 1); continue
+        if re.match(r"def \S+\s*[({]", d) and "cond tatbestandErfuellt" not in d and re.search(r"≤|<|≥|>|∧|∨|&&|\|\||\bif\b|\bmatch\b|\*|\+|\|", body): return "logik"
+        best = max(best, 2 if re.search(r":\s*(?:Nat|Int|Rat)\s*:=\s*\d", d) else 1)
+    return ("huelle", "etikett", "wert")[best]
+
+def _reg_path(): return os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "register.db")
+def reg_db():
+    p = _reg_path(); need(os.path.exists(p), 503, "Das Register wird gerade aufgebaut. Bitte in einigen Minuten noch einmal versuchen.")
+    r = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=5); r.row_factory = sqlite3.Row; return r
+
+def reg_build(pause=0.02):
+    """Register neu aufbauen: in eine zweite Datei schreiben, dann austauschen. Kleine Schritte mit Pausen, damit die Seite schnell bleibt."""
+    t0 = time.time(); tmp = _reg_path() + ".part"
+    if os.path.exists(tmp): os.remove(tmp)
+    src = sqlite3.connect(DB_PATH, timeout=30); r = sqlite3.connect(tmp); r.execute("PRAGMA journal_mode=OFF"); r.execute("PRAGMA synchronous=OFF")
+    r.executescript("""CREATE TABLE r(id INTEGER PRIMARY KEY, kind TEXT, cat TEXT, who TEXT, val REAL, unit TEXT, gnr TEXT, pid TEXT, a TEXT, text TEXT);
+        CREATE TABLE depth(gnr TEXT, lv TEXT, n INTEGER, PRIMARY KEY(gnr, lv)); CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT);""")
+    laws = {x[0] for x in src.execute("SELECT gnr FROM laws WHERE tgroup IN ('g','v')")}; last = 0; n = 0
+    while True:
+        rows = src.execute("SELECT rowid, gnr, pid, body FROM norms WHERE rowid>? ORDER BY rowid LIMIT 150", (last,)).fetchall()
+        if not rows: break
+        last = rows[-1][0]; ins = []
+        for _, g, pid, body in rows:
+            if g not in laws or not body: continue
+            try: units = json.loads(body).get("units") or []
+            except ValueError: continue
+            n += 1
+            for u in units: ins += [(k, cat, w, v, un, g, pid, u.get("a"), tx) for k, cat, w, v, un, tx in reg_extract(u.get("t"))]
+        r.executemany("INSERT INTO r(kind,cat,who,val,unit,gnr,pid,a,text) VALUES(?,?,?,?,?,?,?,?,?)", ins); time.sleep(pause)
+    last = 0; dep = {}
+    while True:
+        rows = src.execute("SELECT id, gnr, code FROM lean_units WHERE id>? AND removed_at IS NULL AND status!='abgelehnt' ORDER BY id LIMIT 200", (last,)).fetchall()
+        if not rows: break
+        last = rows[-1][0]
+        for _, g, code in rows: k = (g, lean_depth(code)); dep[k] = dep.get(k, 0) + 1
+        time.sleep(pause)
+    r.executemany("INSERT INTO depth VALUES(?,?,?)", [(g, lv, k) for (g, lv), k in dep.items()])
+    r.executescript("CREATE INDEX ix_r_kind ON r(kind, cat, val); CREATE INDEX ix_r_gnr ON r(gnr, kind);")
+    r.executemany("INSERT INTO meta VALUES(?,?)", [("built", str(int(time.time()))), ("norms", str(n)), ("version", str(REG_VERSION))]); r.commit(); r.close(); src.close()
+    os.replace(tmp, _reg_path()); _REG_SUM.clear()
+    print(f"Register aufgebaut: {n} Normen in {time.time() - t0:.0f} s, {os.path.getsize(_reg_path()) // 1048576} MB", flush=True)
+
+def reg_loop():
+    """Aufbau nach dem Start, dann wöchentlich; nur bei ausreichend Speicherplatz und nicht, solange eine frische Sicherung noch ungepackt ist."""
+    time.sleep(int(os.environ.get("OR_REG_DELAY", "90")))
+    while True:
+        try:
+            ok = False
+            if os.path.exists(_reg_path()):
+                try: m = dict(reg_db().execute("SELECT k, v FROM meta").fetchall()); ok = int(m["built"]) > time.time() - 7 * 86400 and m["version"] == str(REG_VERSION)
+                except Exception: ok = False
+            if not ok:
+                if disk_free_mb() > int(os.environ.get("OR_REG_MIN_FREE_MB", "900")): reg_build()
+                else: print(f"Register: wartet auf Speicherplatz ({disk_free_mb()} MB frei).", flush=True)
+        except Exception as e: print("Register fehlgeschlagen:", repr(e), flush=True)
+        time.sleep(900)
+
+_REG_SUM = {}
+def _reg_laws():
+    hit = _REG_SUM.get("laws")
+    if hit and hit[0] > time.time() - 3600: return hit[1]
+    d = {x["gnr"]: ((x["abk"] or x["kurztitel"] or x["gnr"]), x["kurztitel"] or "", x["tgroup"]) for x in db().execute("SELECT gnr, abk, kurztitel, tgroup FROM laws WHERE tgroup IN ('g','v')")}
+    _REG_SUM["laws"] = (time.time(), d); return d
+
+def reg_summary():
+    hit = _REG_SUM.get("sum")
+    if hit: return hit
+    r = reg_db(); laws = _reg_laws(); out = {"kinds": {}, "who": REG_WHO}
+    for k, l in REG_KINDS.items():
+        cats = dict(r.execute("SELECT cat, COUNT(*) FROM r WHERE kind=? GROUP BY cat", (k,)).fetchall())
+        top = [{"gnr": g, "title": laws.get(g, (g,))[0], "n": n} for g, n in r.execute("SELECT gnr, COUNT(*) n FROM r WHERE kind=? GROUP BY gnr ORDER BY n DESC LIMIT 12", (k,))]
+        out["kinds"][k] = {"label": l, "total": sum(cats.values()), "laws": r.execute("SELECT COUNT(DISTINCT gnr) FROM r WHERE kind=?", (k,)).fetchone()[0],
+                           "cats": [{"id": c, "label": cl, "n": cats.get(c, 0)} for c, cl in REG_CATS[k].items()], "top": top}
+    m = dict(r.execute("SELECT k, v FROM meta").fetchall()); out["norms"] = int(m["norms"]); out["built"] = iso(int(m["built"])); r.close()
+    _REG_SUM["sum"] = out; return out
+
+def reg_query(q, limit=50, offset=0):
+    kind = q.get("kind") or "frist"; need(kind in REG_KINDS, 400, "kind: " + ", ".join(REG_KINDS))
+    laws = _reg_laws(); w, a = ["kind=?"], [kind]
+    for f, allowed in (("cat", REG_CATS[kind]), ("who", REG_WHO)):
+        if q.get(f): need(q[f] in allowed, 400, f"{f}: " + ", ".join(allowed)); w.append(f + "=?"); a.append(q[f])
+    if q.get("gnr"): need(re.fullmatch(r"\d{8}", q["gnr"]), 400, "gnr: 8 Ziffern."); w.append("gnr=?"); a.append(q["gnr"])
+    law = (q.get("law") or "").strip().lower()[:80]
+    if law:
+        g = [k for k, v in laws.items() if v[0].lower() == law or v[0].lower().split(" ")[0] == law] or [k for k, v in laws.items() if law in v[0].lower() or law in v[1].lower()]
+        w.append(f"gnr IN ({','.join('?' * len(g[:900]))})"); a += g[:900]
+    for t in (q.get("q") or "").split()[:6]: w.append("text LIKE ? ESCAPE '\\'"); a.append("%" + re.sub(r"([%_\\])", r"\\\1", t[:60]) + "%")
+    for f, op in (("min", ">="), ("max", "<=")):
+        if q.get(f):
+            try: a.append(float(q[f].replace(",", "."))); w.append(f"val{op}?")
+            except ValueError: raise ApiError(400, f"{f} muss eine Zahl sein.")
+    order = {"hoch": "val DESC, id", "niedrig": "val, id"}.get(q.get("sort") or "", "gnr, id"); wh = " WHERE " + " AND ".join(w)
+    r = reg_db()
+    try:
+        total = r.execute("SELECT COUNT(*) FROM r" + wh, a).fetchone()[0]
+        rows = r.execute(f"SELECT * FROM r{wh} ORDER BY {order} LIMIT ? OFFSET ?", a + [limit, offset]).fetchall()
+    finally: r.close()
+    lab = {}
+    if rows:
+        ps = list({(x["gnr"], x["pid"]) for x in rows})
+        for i in range(0, len(ps), 300):
+            for n in db().execute("SELECT gnr, pid, label FROM norms WHERE " + " OR ".join(["(gnr=? AND pid=?)"] * len(ps[i:i + 300])), [z for p in ps[i:i + 300] for z in p]): lab[(n[0], n[1])] = n[2]
+    items = [{"key": f"{x['gnr']}/{x['pid']}/{x['a']}", "law": laws.get(x["gnr"], (x["gnr"],))[0], "place": (lab.get((x["gnr"], x["pid"])) or x["pid"]) + unit_suffix(x["a"] or ""),
+              "cat": x["cat"], "cat_text": REG_CATS[kind].get(x["cat"]), "who": x["who"], "who_text": REG_WHO.get(x["who"]), "value": x["val"], "unit": x["unit"], "text": x["text"],
+              "url": f"{PUBLIC_URL}/#/g/{x['gnr']}/{x['pid']}"} for x in rows]
+    return {"kind": kind, "total": total, "offset": offset, "items": items}
+
+def reg_csv(q):
+    import csv, io
+    d = reg_query(q, 20000, 0); b = io.StringIO(); b.write("\ufeff"); wr = csv.writer(b, delimiter=";", lineterminator="\r\n")
+    wr.writerow(["Rechtsvorschrift", "Stelle", "Art", "Betroffen", "Angabe", "Wert (Euro, Schilling bzw. Tage)", "Textstelle", "Link"])
+    safe = lambda v: "'" + v if isinstance(v, str) and v[:1] in "=+-@" else v
+    for x in d["items"]: wr.writerow([safe(v) for v in (x["law"], x["place"], x["cat_text"], x["who_text"], x["unit"] or "", "" if x["value"] is None else f"{x['value']:g}".replace(".", ",") if x["value"] < 1e5 else f"{x['value']:.0f}", x["text"], x["url"])])
+    return b.getvalue().encode()
+
+def depth_summary():
+    r = reg_db()
+    try: rows = r.execute("SELECT lv, SUM(n) FROM depth GROUP BY lv").fetchall()
+    finally: r.close()
+    d = dict(rows); return {"levels": [{"id": k, "label": l, "n": d.get(k, 0)} for k, l in LEAN_DEPTH.items()], "total": sum(d.values())}
+
+def r_lean_depth(h):
+    u = h.session_user(); need(u and u["gremium"], 403, "Nur für den Admin.")
+    return depth_summary()
 
 def r_werk_test_add(h):
     u = h.session_user(); need(u and u["gremium"], 403, "Testfälle über die Oberfläche legt der Admin an; Bots nutzen die API.")
@@ -5414,7 +5634,17 @@ ROUTES.update({
     ("GET", "/api/werkstatt/tests"): lambda h: werk_tests(h.query.get("key"), h.query.get("gnr")),
     ("POST", "/api/werkstatt/tests"): r_werk_test_add,
     ("GET", "/api/werkstatt/grenzbelastung"): lambda h: werk_grenzbelastung(),
+    ("GET", "/api/werkstatt/register"): lambda h: {"summary": reg_summary(), **reg_query(h.query, 50, _int(h, "offset", 0))},
+    ("GET", "/api/gremium/lean-depth"): r_lean_depth,
 })
+def v1_register(h): _bot(h); return reg_query(h.query, min(200, max(1, _int(h, "limit", 50))), max(0, _int(h, "offset", 0)))
+API_PATTERNS.append(("GET", re.compile(r"^/api/v1/werkstatt/register$"), v1_register))
+MCP_TOOLS.append({"name": "werkstatt_register", "title": "Werkstatt: Fristen, Beträge und Pflichten",
+     "description": "Durchsucht das Register der Fristen, Euro- und Schilling-Beträge sowie Melde-, Aufzeichnungs- und Bewilligungspflichten in Gesetzen und Verordnungen des Bundes. Maschinell aus dem Normtext gelesen; jede Fundstelle vor Verwendung am Text prüfen.",
+     "inputSchema": {"type": "object", "properties": {"kind": _s("string", "frist, betrag, pflicht oder schilling"), "q": _s("string", "Wörter in der Textstelle"),
+         "law": _s("string", "Rechtsvorschrift: Abkürzung oder Titel"), "gnr": _s("string", "Gesetzesnummer"), "cat": _s("string", "Art, z. B. strafe, grenze, tage, melden, aufbewahren, bewilligung"),
+         "who": _s("string", "wirtschaft, staat oder offen"), "min": _s("string", "Mindestwert (Euro bzw. Tage)"), "max": _s("string", "Höchstwert"), "sort": _s("string", "hoch oder niedrig"), "offset": _s("integer", "Versatz")}},
+     "annotations": {**_RO, "title": "Fristen, Beträge und Pflichten"}})
 HIT_PAGES.add("werkstatt")
 
 def api_mosaic():
@@ -5484,6 +5714,7 @@ def main():
         threading.Thread(target=debates_warmer, daemon=True).start()
         threading.Thread(target=prune_backups, daemon=True).start()
         threading.Thread(target=warm_caches, daemon=True).start()
+        threading.Thread(target=reg_loop, daemon=True).start()
         if os.environ.get("OR_NO_RIS") != "1":
             threading.Thread(target=ris_background, daemon=True).start()
             threading.Thread(target=scheduler, daemon=True).start()

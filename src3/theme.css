@@ -575,3 +575,24 @@ canvas.mcv{display:block;cursor:pointer;margin-top:3px}
 .mainnav a{white-space:nowrap}
 [data-design="lachs"] .mainnav a{font-size:15.5px;padding:0 11px}
 @media (max-width:1280px){ .mainnav a{padding:0 9px} [data-design="lachs"] .mainnav a{font-size:15px;padding:0 8px} .topsearch{flex-basis:240px} }
+
+/* Register der Fristen, Beträge und Pflichten */
+.reglead{max-width:68ch;margin:12px 0 14px}
+.regform{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;background:var(--tint);padding:14px 16px}
+.regform label{display:flex;flex-direction:column;gap:4px;font-size:13.5px;color:var(--muted);flex:0 1 150px;min-width:0}
+.regform label.rw{flex:1 1 230px}
+.regform input,.regform select{height:38px;width:100%;box-sizing:border-box;border:1px solid var(--line);padding:0 10px;font:inherit;font-size:15px;background-color:var(--paper);color:var(--ink)}
+.regform select{padding-right:28px}
+.regform .btn{height:38px}
+.reghead{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:baseline;margin:16px 0 6px}
+.reghead a{margin-left:auto;font-size:14px}
+.regtable th[scope=row]{width:20%;font-weight:500}
+.regtable td:nth-child(2){width:20%}
+.regtable td,.regtable th{vertical-align:top}
+.regtext{font-family:var(--f-text,Spectral,serif);line-height:1.5}
+@media (max-width:700px){
+  .regtable thead{display:none}.regtable tr{display:block;padding:10px 0;border-bottom:1px solid var(--rule)}
+  .regtable th[scope=row],.regtable td,.regtable td:nth-child(2){display:block;width:auto;border:0;padding:2px 0}
+}
+.regform label:has(select[name=sort]){flex-basis:210px}
+@media (max-width:700px){.regtable td.regtext,.regtable th[scope=row],.regtable td{padding-left:0}}

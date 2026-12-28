@@ -4,7 +4,7 @@ const NAV = [
   ["recht", "Geltendes Recht", "#/recht", [["Rechtsvorschriften","#/recht"],["Das Recht in Zahlen","#/zahlen"]]],
   ["begutachtung", "Begutachtung", "#/begutachtung", [["Entwürfe","#/begutachtung"],["Debatten","#/begutachtung/debatten"],["Stellungnehmer","#/begutachtung/stellungnehmer"]]],
   ["code", "Law as Code", "#/code", [["Stand der Codierung","#/code"],["Befunde","#/code/register"],["Fehlerkarte","#/code/karte"],["Codierte Normen","#/code/einheiten"],["Für Agenten","#/code/agenten"]]],
-  ["werkstatt", "Werkstatt", "#/werkstatt", [["Überblick","#/werkstatt"],["Begutachtungs-Check","#/werkstatt/check"],["Entrümpelung","#/werkstatt/entruempelung"],["Gold-Plating","#/werkstatt/goldplating"],["Testfälle","#/werkstatt/testfaelle"],["Grenzbelastung","#/werkstatt/grenzbelastung"]]],
+  ["werkstatt", "Werkstatt", "#/werkstatt", [["Überblick","#/werkstatt"],["Fristen und Pflichten","#/werkstatt/register"],["Begutachtungs-Check","#/werkstatt/check"],["Entrümpelung","#/werkstatt/entruempelung"],["Gold-Plating","#/werkstatt/goldplating"],["Testfälle","#/werkstatt/testfaelle"],["Grenzbelastung","#/werkstatt/grenzbelastung"]]],
   ["info", "Über", "#/projekt", [["Das Projekt","#/projekt"],["API und MCP","#/api"],["Moderation","#/moderation"],["Impressum","#/impressum"],["Datenschutz","#/datenschutz"]]],
 ];
 const KONTONAV = ["konto", "Ihr Konto", "#/konto", [["Aktivitäten","#/konto"],["Einstellungen","#/konto/einstellungen"]]];

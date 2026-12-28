@@ -105,7 +105,7 @@ async function route(){
   }
   if (p[0]==="werkstatt"){                                                                     // v3: Werkstatt für Gesetzgebung und Verwaltung
     S.mode = "home"; S.gnr = null; S.law = null; S.page = "werkstatt"; if (S.panel==="anchor") S.panel = "default";
-    S.wTab = ["check","entruempelung","goldplating","testfaelle","grenzbelastung"].includes(p[1]) ? p[1] : "start"; S.wId = p[2] || null;
+    S.wTab = ["register","check","entruempelung","goldplating","testfaelle","grenzbelastung"].includes(p[1]) ? p[1] : "start"; S.wId = p[2] || null;
     render(); await loadWerk(S.wTab, S.wId); render(); window.scrollTo(0,0); hit("werkstatt"); return;
   }
   if (p[0]==="code"){
@@ -993,7 +993,7 @@ function renderGremiumPage(){
   const u = S.user;
   if (!u || !u.gremium) return `<article class="legal doc"><div class="lbl">Admin</div><h1>Nur für den Admin</h1><p>Bitte als Admin anmelden.</p></article>`;
   const tab = S.gTab || "antraege";
-  if (tab==="statistik"){ if (!S.health) api("/api/health").then(j => { S.health = j; if (S.page==="gremium") renderPage(); }).catch(() => {}); return renderStatistik(); }
+  if (tab==="statistik"){ if (!S.leanDepth) api("/api/gremium/lean-depth").then(j => { S.leanDepth = j; }).catch(e => { S.leanDepth = {error: e.message}; }).then(() => { if (S.page==="gremium") renderPage(); }); if (!S.health) api("/api/health").then(j => { S.health = j; if (S.page==="gremium") renderPage(); }).catch(() => {}); return renderStatistik(); }
   if (!S.gremium) return `<article class="legal doc gremium"><div class="lbl">Admin</div><h1>Admin</h1><div class="empty">Lade …</div></article>`;
   if (S.gremium.error) return `<article class="legal doc"><h1>Admin</h1><p>${esc(S.gremium.error)}</p></article>`;
   const an = S.anom || {findings:[], held_accounts:0};
@@ -1242,6 +1242,9 @@ function renderStatistik(){
       <div><b>${nf(S.health.db_mb)} MB</b><span>Datenbank</span><span class="sub">Sicherungen ${nf(S.health.backups_mb)} MB</span></div>
       <div><b>${nf(S.health.lean_queue)}</b><span>Codierungen warten auf Prüfung</span><span class="sub">${nf(S.health.lean_claimed)} gerade in Prüfung</span></div>
     </div>${S.health.disk_used_pct >= 80 ? `<p class="why" style="color:var(--accent)">Speicherplatz wird knapp.</p>` : ""}` : `<p class="why">Lade …</p>`}
+    <h2>Tiefe der Codierung</h2>
+    ${S.leanDepth ? (S.leanDepth.error ? `<p class="why">${esc(S.leanDepth.error)}</p>` : `<p class="why">Mechanisch am Lean-Code abgelesen. „Geprüft“ heißt nur, dass der Code kompiliert. Diese Tabelle zeigt, wie viel Regel darin steckt. Nur für den Admin sichtbar.</p>
+      <table class="dt"><tbody>${S.leanDepth.levels.map(l => `<tr><td>${esc(l.label)}</td><td class="num">${nf(l.n)}</td><td class="num">${S.leanDepth.total ? (l.n*100/S.leanDepth.total).toFixed(1).replace(".",",") : 0} %</td></tr>`).join("")}</tbody></table>`) : `<p class="why">Lade …</p>`}
     <h2>Bestand</h2>
     <div class="hero small">
       <div><b>${nf(acc.citizen||0)}</b><span>Bürgerinnen und Bürger</span></div>
