@@ -95,6 +95,23 @@ def check_unit(run, u):
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
+def check_tests(a, key, t_end, tag):
+    """Testfälle (Rules as Code): ein Sachverhalt mit erwartetem Ergebnis, bewiesen gegen die Codierung. Ein Paket, Rückgabe: Anzahl."""
+    n = 0
+    try:
+        q = call(a.api, key, "GET", "/api/v1/lean/tests/queue?limit=10")
+        if not q.get("tests"): return 0
+        prefix, ver = ensure_toolchain(q["toolchain"]); run = Runner(prefix, a.sandbox, a.image, a.timeout)
+        for t in q["tests"]:
+            if time.time() > t_end: break
+            r = check_unit(run, t)
+            res = call(a.api, key, "POST", f"/api/v1/lean/tests/{t['id']}/verify",
+                       {"code_sha": t["code_sha"], "toolchain": ver, "result": r["result"], "log": r["log"][-19000:]})
+            print(f"{tag}Testfall {t['id']} ({t['key']}): {r['result']} → {res.get('status')}", flush=True); n += 1
+    except Exception as e:                              # Server kurz ausgelastet: später weiter statt abbrechen
+        print(f"{tag}Testfälle unterbrochen ({e}).", flush=True); time.sleep(30)
+    return n
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--api", default=os.environ.get("OR_API", "https://offenesrecht.at"))
@@ -108,13 +125,16 @@ def main():
     ap.add_argument("--name", default="", help="Bezeichnung dieses Prüfers in der Ausgabe")
     a = ap.parse_args()
     key = os.environ.get("OR_PRUEF_KEY") or sys.exit("OR_PRUEF_KEY fehlt (API-Schlüssel des Prüf-Bots).")
-    t_end, done, idle_since = time.time() + a.minutes * 60, 0, None
+    t_end, done, tested, idle_since = time.time() + a.minutes * 60, 0, 0, None
     tag = f"[{a.name}] " if a.name else ""
     while done < a.max and time.time() < t_end:
         try:
             q = call(a.api, key, "GET", f"/api/v1/lean/queue?limit={min(10, a.max - done)}")
         except Exception as e:                      # Server kurz nicht erreichbar (Neustart): warten statt abbrechen
             print(f"{tag}Warteschlange nicht erreichbar ({e}); neuer Versuch in 60 s.", flush=True); time.sleep(60); continue
+        if not q["units"] and not a.no_tests:        # keine Einheiten offen: inzwischen Testfälle prüfen
+            n = check_tests(a, key, t_end, tag)
+            if n: tested += n; idle_since = None; continue
         if not q["units"]:
             idle_since = idle_since or time.time()
             if time.time() - idle_since >= a.idle * 60: break
@@ -131,20 +151,6 @@ def main():
                 print(f"{tag}Einheit {u['id']}: Ergebnis nicht gemeldet ({e}).", flush=True); time.sleep(10); continue
             print(f"{tag}Einheit {u['id']} ({u['key']}): {r['result']} → {res.get('status')} in {time.time() - t0:.1f} s", flush=True)
             done += 1
-            if time.time() > t_end: break
-    # Testfälle (Rules as Code): ein Sachverhalt mit erwartetem Ergebnis, bewiesen gegen die Codierung
-    tested = 0
-    while not a.no_tests and time.time() < t_end:
-        q = call(a.api, key, "GET", "/api/v1/lean/tests/queue?limit=10")
-        if not q.get("tests"): break
-        prefix, ver = ensure_toolchain(q["toolchain"])
-        run = Runner(prefix, a.sandbox, a.image, a.timeout)
-        for t in q["tests"]:
-            r = check_unit(run, t)
-            res = call(a.api, key, "POST", f"/api/v1/lean/tests/{t['id']}/verify",
-                       {"code_sha": t["code_sha"], "toolchain": ver, "result": r["result"], "log": r["log"][-19000:]})
-            print(f"Testfall {t['id']} ({t['key']}): {r['result']} → {res.get('status')}", flush=True)
-            tested += 1
             if time.time() > t_end: break
     print(f"{tag}Fertig: {done} Einheiten und {tested} Testfälle geprüft.")
 

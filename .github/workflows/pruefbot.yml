@@ -4,7 +4,7 @@
 #
 # Seit 22.12.2026: vier Prüfer laufen parallel und je bis zu 5½ Stunden. Die Warteschlange reserviert jede ausgegebene
 # Einheit für 15 Minuten, daher prüfen die Prüfer nie dieselbe Einheit. Ist die Warteschlange leer, warten sie 20 Minuten
-# auf neue Einreichungen und beenden sich dann. Der Zeitplan startet stündlich neu; läuft ein Prüfer noch, wartet der
+# auf neue Einreichungen und beenden sich dann; Prüfer 1 bleibt die vollen 5½ Stunden und prüft auch die Testfälle. Der Zeitplan startet stündlich neu; läuft ein Prüfer noch, wartet der
 # neue Lauf in der Reihe (concurrency je Prüfer). GitHub verwirft geplante Läufe bei Last oft – lange Läufe überbrücken das.
 name: Prüf-Bot Law as Code
 on:
@@ -39,5 +39,5 @@ jobs:
           OR_API: https://offenesrecht.at
         run: |
           if [ -z "$OR_PRUEF_KEY" ]; then echo "Secret OR_PRUEF_KEY fehlt – Prüf-Bot noch nicht eingerichtet."; exit 0; fi
-          TESTS=""; [ "${{ matrix.pruefer }}" != "1" ] && TESTS="--no-tests"
-          python3 pruefbot/pruefbot.py --sandbox docker --max 100000 --minutes 330 --idle 20 --name "Prüfer ${{ matrix.pruefer }}" $TESTS
+          TESTS=""; IDLE=330; [ "${{ matrix.pruefer }}" != "1" ] && TESTS="--no-tests" && IDLE=20   # Prüfer 1 bleibt durchgehend bereit
+          python3 pruefbot/pruefbot.py --sandbox docker --max 100000 --minutes 330 --idle $IDLE --name "Prüfer ${{ matrix.pruefer }}" $TESTS
