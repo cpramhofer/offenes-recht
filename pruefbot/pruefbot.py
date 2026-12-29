@@ -14,7 +14,7 @@ API-Schlüssel. Nur Python-Standardbibliothek. Aufruf:
   OR_PRUEF_KEY=… python3 pruefbot.py --sandbox docker          (GitHub Actions)
   OR_PRUEF_KEY=… python3 pruefbot.py --sandbox none --api http://127.0.0.1:8790   (lokaler Test)
 """
-import argparse, json, os, re, secrets, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import argparse, hashlib, json, os, re, secrets, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.request
 
 def call(api, key, method, path, body=None):
     req = urllib.request.Request(api.rstrip("/") + path, method=method, data=json.dumps(body).encode() if body is not None else None,
@@ -63,6 +63,8 @@ class Runner:
 
 AX_RE = re.compile(r"^'([^']+)' (?:depends on axioms: \[(.*)\]|does not depend on any axioms)\s*$", re.M)
 
+_built = {}      # fertig übersetzte Voraussetzungen (Basis, Codierung eines Testfalls): Prüfsumme aller beteiligten Dateien → .olean
+
 def check_unit(run, u):
     work = tempfile.mkdtemp(prefix="pruef-")
     try:
@@ -71,11 +73,18 @@ def check_unit(run, u):
                 return {"result": "error", "log": f"Ungültiger Dateiname: {path}", "axioms": {}}
             os.makedirs(os.path.join(work, os.path.dirname(path)), exist_ok=True)
             with open(os.path.join(work, path), "w", encoding="utf-8") as f: f.write(code)
-        logs, result = [], "ok"
+        logs, result = [], "ok"; h = hashlib.sha256()
         for mod in u["build_order"]:
             src = mod.replace(".", "/") + ".lean"; out = "build/" + mod.replace(".", "/") + ".olean"
             os.makedirs(os.path.join(work, os.path.dirname(out)), exist_ok=True)
+            h.update((mod + "\0" + u["files"].get(src, "") + "\0").encode()); hk = h.hexdigest(); dep = mod != u["module"]
+            if dep and hk in _built:
+                with open(os.path.join(work, out), "wb") as f: f.write(_built[hk])
+                continue
             rc, text = run.lean(work, [src, "-o", out])
+            if dep and rc == 0:
+                if len(_built) >= 40: _built.pop(next(iter(_built)))
+                with open(os.path.join(work, out), "rb") as f: _built[hk] = f.read()
             if mod == u["module"] or rc != 0:
                 logs.append(f"== {mod} ==\n{text.strip() or '(keine Meldungen)'}")
             if rc == "timeout": return {"result": "timeout", "log": "\n".join(logs) + f"\nZeitlimit ({run.timeout} s) überschritten bei {mod}.", "axioms": {}}
@@ -99,7 +108,7 @@ def check_tests(a, key, t_end, tag):
     """Testfälle (Rules as Code): ein Sachverhalt mit erwartetem Ergebnis, bewiesen gegen die Codierung. Ein Paket, Rückgabe: Anzahl."""
     n = 0
     try:
-        q = call(a.api, key, "GET", "/api/v1/lean/tests/queue?limit=10")
+        q = call(a.api, key, "GET", "/api/v1/lean/tests/queue?limit=50")
         if not q.get("tests"): return 0
         prefix, ver = ensure_toolchain(q["toolchain"]); run = Runner(prefix, a.sandbox, a.image, a.timeout)
         for t in q["tests"]:
