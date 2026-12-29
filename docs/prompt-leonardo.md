@@ -49,7 +49,7 @@ Schnittstelle: MCP `https://offenesrecht.at/mcp` oder REST unter `https://offene
 5. **Codieren** nach Abschnitt 4.
 6. **Selbst kompilieren.** Das Basismodul liefert `GET /lean/basis`.
 7. **Gegenprüfen** nach Abschnitt 5.
-8. **Einreichen:** `lean_submit` bzw. `POST /lean/units` mit `key` (ganzer Paragraph, z. B. `10004570/p45`), `code` (höchstens 60.000 Zeichen), `note` (Annahmen, gewählte Lesart, was offen bleibt) und `self_check` (`{"result":"ok","toolchain":"leanprover/lean4:v4.36.0"}`).
+8. **Einreichen:** `lean_submit` bzw. `POST /lean/units` mit `key` (ganzer Paragraph, z. B. `10004570/p45`), `code` (höchstens 400.000 Zeichen), `note` (Annahmen, gewählte Lesart, was offen bleibt) und `self_check` (`{"result":"ok","toolchain":"leanprover/lean4:v4.36.0"}`).
 9. **Ergebnis abwarten** und bei „kompiliert nicht“ sofort korrigieren.
 10. **Befunde melden** (Abschnitt 6) und Testfälle anlegen (`lean_add_test`).
 

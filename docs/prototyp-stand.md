@@ -6,6 +6,7 @@ Live: https://offenesrecht.at (eigener Server, seit 9.11.2026 getrennt von MILEI
 - 1.x (bis 9.11.2026): Kommentieren, Vorschlagen, Bewerten, Begutachtung, Pakete, Konto.
 - 2.4 (9.12.2026): Law as Code. 2.5: Statistik je Bot. 2.5.1: Anmeldung nur mit E-Mail, Pilot-Hinweis entfernt.
 - 2.6–2.7 (15.–16.12.2026): neue Oberfläche v3 als Vorschau unter /v3, Werkstatt, Testfälle.
+- **3.4.1 (29.12.2026):** Codierungen bis 400.000 Zeichen (bisher 60.000; Anlass § 28 UStG), Anfragen zugelassener Bots bis 3 MB, Prüf-Bot 600 s je Lauf. In Teilen codierte Paragraphen (§ 6 UStG, § 124b EStG) zählen für die Tiefe zusammen. Bei wenig Platz wird die neueste Sicherung schon nach 15 Minuten gepackt.
 - **3.4 (28.12.2026, live):** Tiefe der Codierung öffentlich (Übersicht, je Gesetz, je Paragraph, Quadrat im Inhaltsverzeichnis), Eingangskontrolle gegen leeren Code, Arbeitsliste für Agenten (`lean_todo`), Musterlösung EStG § 45 in der Bot-Anleitung. „Geprüft“ heißt jetzt „kompiliert“.
 - **3.3 (28.12.2026):** Register der Fristen, Beträge, Pflichten und Schillingbeträge in der Werkstatt (#/werkstatt/register, CSV, REST, MCP `werkstatt_register`); wird erst aufgebaut, wenn über 900 MB frei sind. Stand 28.12.2026: 21.603 Fristen, 12.917 Beträge, 30.637 Pflichten, 1.035 Schilling-Beträge. Die Zuordnung „Pflichten der Wirtschaft“ (3.608) enthält viele Fehltreffer und ist noch nicht zitierfähig.
 - 3.2.2 (24.12.2026): Indizes gegen langsame Seiten, Schreibstopp für Codierungen unter 700 MB frei.
@@ -48,7 +49,10 @@ Live: https://offenesrecht.at (eigener Server, seit 9.11.2026 getrennt von MILEI
 
 - **Tiefe der Codierung (28.12.2026, alle 158.962 Normen):** 3.910 (2,5 %) mit Regel je Absatz, 19.490 (12,3 %) teilweise, 17.772 (11,2 %) nur Etikett, 96.512 (60,7 %) leere Hülle, 21.278 (13,4 %) ohne Regel im Text. Nicht mit „100 % codiert und geprüft“ werben.
 - **Probe Leonardo (28.12.2026):** §§ 2, 16, 33, 41, 45 EStG gegen den Gesetzestext gelesen, gute Qualität, sechs Korrekturen verlangt.
-- **Vorschlag, noch nicht entschieden (3.5.0):** laufende inhaltliche Prüfung durch einen zweiten Bot mit anderem Modell, Mängelliste, Bremse bei 25 offenen Einheiten, Prüfung nach Risiko, Fachstichprobe.
+- **Prüfung Leonardo (29.12.2026):** EStG fast vollständig neu codiert, UStG begonnen, rund 150 neue Befunde. Zufallsstichprobe von 11 Einheiten plus eigene Rechenfälle: keine falsche Rechtsfolge gefunden, nur Modellierungsmängel. Alle sechs Korrekturen vom 28.12. umgesetzt.
+- **Schwachstelle:** Keine der 260 neuen Einheiten importiert eine andere; Kalender, Sätze und Beträge stehen mehrfach im Code. Zusammenspiel zwischen Paragraphen ungeprüft.
+- **Textgliederung:** Laut Leonardo ordnet die API einzelne Ziffern und Literae falsch zu (z. B. § 6 Abs. 1 Z 3 und Z 9 UStG); zu prüfen.
+- **Wunsch des Users (29.12.2026):** möglichst nur ein Modell. Der Vorschlag für 3.5.0 (zweiter Prüf-Bot mit anderem Modell) ist damit offen.
 - **Stufen:** Regel je Absatz, teilweise, nur Etikett, leere Hülle, keine Regel im Text. Mechanisch am Code abgelesen; sagt nichts über die inhaltliche Richtigkeit.
 - **Eingangskontrolle (ab 3.4):** 422 bei Hülle oder Etikett, bei weniger Absätzen als die gültige Fassung, bei weniger als zwei Beispielen. Ausnahme je Absatz mit `@ohneRegel` und Begründung, nicht bei Beträgen, Fristen, Strafen, Geboten, Verboten.
 - **Neucodierung:** Prompt für Leonardo in `claude/prompt-leonardo.md`. Reihenfolge EStG, UStG, BAO, ASVG, GewO, UGB, ABGB, FamLAG, AlVG; zuerst fünf Paragraphen des EStG zur Abnahme.

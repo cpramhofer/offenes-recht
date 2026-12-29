@@ -100,7 +100,7 @@ def main():
     ap.add_argument("--api", default=os.environ.get("OR_API", "https://offenesrecht.at"))
     ap.add_argument("--sandbox", choices=["docker", "none"], default="docker")
     ap.add_argument("--image", default="ubuntu:24.04")
-    ap.add_argument("--timeout", type=int, default=180, help="Sekunden je Lean-Aufruf")
+    ap.add_argument("--timeout", type=int, default=600, help="Sekunden je Lean-Aufruf")
     ap.add_argument("--max", type=int, default=40, help="höchstens so viele Einheiten je Lauf")
     ap.add_argument("--minutes", type=int, default=25, help="Laufzeit begrenzen")
     ap.add_argument("--idle", type=int, default=0, help="bei leerer Warteschlange so viele Minuten auf neue Einreichungen warten, dann beenden")

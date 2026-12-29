@@ -156,7 +156,8 @@ def init_db(seed=True):
     if "op" not in cols:
         c.execute("ALTER TABLE contributions ADD COLUMN op TEXT")          # 'repeal' = ersatzlos streichen
     c.executescript(LEAN_SCHEMA)                                         # Law as Code
-    c.executescript(DEPTH_SCHEMA)                                        # Tiefe der Codierung je Einheit
+    c.executescript(DEPTH_SCHEMA)
+    if "cov" not in [r[1] for r in c.execute("PRAGMA table_info(lean_depth)")]: c.execute("ALTER TABLE lean_depth ADD COLUMN cov TEXT")
     c.executescript(LEAN_TEST_SCHEMA)                                    # Werkstatt: Testfälle
     if "claim_until" not in [r[1] for r in c.execute("PRAGMA table_info(lean_units)")]:   # Reservierung für parallele Prüfer
         c.execute("ALTER TABLE lean_units ADD COLUMN claim_until INTEGER")
@@ -1053,7 +1054,8 @@ class Handler(BaseHTTPRequestHandler):
     # --- Anfrage
     def body(self):
         n = int(self.headers.get("Content-Length") or 0)
-        need(n <= 100_000, 413, "Anfrage zu groß.")
+        gross = self.path.startswith("/api/v1/lean/units") and self.api_key_user()      # lange Codierungen nur von zugelassenen Bots
+        need(n <= (3_000_000 if gross else 100_000), 413, "Anfrage zu groß.")
         try: return json.loads(self.rfile.read(n) or b"{}")
         except Exception: raise ApiError(400, "Ungültiges JSON.")
 
@@ -1790,7 +1792,7 @@ def r_norm(h):
 # mit API-Schlüssel (Authorization: Bearer …). REST und MCP verwenden dieselben Kernfunktionen.
 from urllib.parse import unquote
 
-APP_VERSION = "3.4.0"
+APP_VERSION = "3.4.1"
 READ_LIMIT_PER_MIN = int(os.environ.get("OR_API_READ_LIMIT", "120"))
 WRITE_LIMIT_PER_HOUR = int(os.environ.get("OR_API_WRITE_HOUR", "20"))
 WRITE_LIMIT_PER_DAY = int(os.environ.get("OR_API_WRITE_DAY", "100"))
@@ -2872,10 +2874,10 @@ def mcp_one(m, bot):
 
 def mcp_http(h):
     n = int(h.headers.get("Content-Length") or 0)
-    need(n <= 200_000, 413, "Anfrage zu groß.")
+    bot = h.api_key_user()
+    need(n <= (3_000_000 if bot else 200_000), 413, "Anfrage zu groß.")
     try: msg = json.loads(h.rfile.read(n) or b"null")
     except Exception: return h.send_json(400, _rpc_err(None, -32700, "Parse error"))
-    bot = h.api_key_user()
     rate_limit(h, bot)
     batch = isinstance(msg, list)
     out = [r for r in (mcp_one(x, bot) for x in (msg if batch else [msg])) if r is not None]
@@ -4274,7 +4276,7 @@ ROUTES = {
 # (GitHub Actions, ohne Netz, mit Zeitlimit) und meldet das Ergebnis über die API. Der Server selbst führt keinen Lean-Code aus.
 LEAN_TOOLCHAIN = "leanprover/lean4:v4.36.0"
 LEAN_STD_AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
-LEAN_MAX_CODE = 60_000
+LEAN_MAX_CODE = 400_000
 LEAN_KINDS = {"widerspruch": "Widerspruch", "luecke": "Lücke", "zirkel": "Zirkelverweis", "toter_verweis": "Toter Verweis",
               "mehrdeutig": "Mehrdeutigkeit", "leerlauf": "Leerlauf (totes Recht)", "redundanz": "Redundanz",
               "rechenfehler": "Rechen- oder Schwellenfehler", "sonstiges": "Sonstiges"}
@@ -4963,7 +4965,9 @@ def api_lean_norm(gnr, pid):
     for f in fs:
         for p in f["places"]:
             if p["key"].startswith(pk): marks.setdefault(p["key"], []).append(f["id"])
-    return {"units": units, "findings": fs, "marks": marks}
+    x = _depth_current(c, gnr).get((gnr, pid)) if any(u["key"] != pk for u in units) else None
+    return {"units": units, "findings": fs, "marks": marks, "depth": {"level": x[0], "label": LEAN_DEPTH[x[0]], "text": LEAN_DEPTH_TEXT[x[0]], "covered": x[1], "segments": x[2],
+            "missing": [y for y in (x[3] or "").split(",") if y], "examples": None} if x else None}
 
 def api_lean_law(gnr):
     """Codierungsstand und Befunde je Paragraph einer Rechtsvorschrift (für die Statusquadrate im Inhaltsverzeichnis)."""
@@ -4973,11 +4977,7 @@ def api_lean_law(gnr):
     for r in c.execute("SELECT key, status FROM lean_units WHERE gnr=? AND removed_at IS NULL AND status!='abgelehnt'", (gnr,)):
         pid = r["key"].split("/")[1]; cur = out.setdefault(pid, {"code": None, "findings": 0})
         if cur["code"] is None or rank.get(r["status"], 9) < rank.get(cur["code"], 9): cur["code"] = r["status"]
-    dep = {r[0]: (r[1], r[2]) for r in c.execute("SELECT unit_id, pid, lv FROM lean_depth WHERE gnr=?", (gnr,))}; dbest = {}
-    for r in c.execute("SELECT id, status FROM lean_units WHERE gnr=? AND removed_at IS NULL AND status!='abgelehnt'", (gnr,)):
-        if r[0] not in dep: continue
-        pid, lv = dep[r[0]]; k = (rank.get(r[1], 9), -r[0])
-        if pid not in dbest or k < dbest[pid]: dbest[pid] = k; out.setdefault(pid, {"code": None, "findings": 0})["depth"] = lv
+    for (_, pid), x in _depth_current(c, gnr).items(): out.setdefault(pid, {"code": None, "findings": 0})["depth"] = x[0]
     for r in c.execute("""SELECT k.pid, COUNT(DISTINCT k.fid) n FROM lean_finding_keys k JOIN lean_findings f ON f.id=k.fid
                           WHERE k.gnr=? AND f.removed_at IS NULL GROUP BY k.pid""", (gnr,)):
         out.setdefault(r["pid"], {"code": None, "findings": 0})["findings"] = r["n"]
@@ -4994,7 +4994,9 @@ def api_lean_guide():
                                "Ein Absatz gilt als abgedeckt, wenn eine Definition mit Voraussetzung, Entscheidung oder Rechnung direkt nach einem Doc-Kommentar '@key gnr/pid/absN' steht; eine Definition zählt für höchstens zwei Absätze.",
                                "Absätze ohne anwendbare Regel ausdrücklich ausnehmen: '@ohneRegel gnr/pid/absN – Grund' (mindestens 15 Zeichen Begründung). Nicht möglich bei Beträgen, Fristen, Strafen, Geboten und Verboten."],
                       "todo": "GET /api/v1/lean/todo?gnr=&limit= bzw. lean_todo: offene Paragraphen, Kerngesetze zuerst"},
+            "max_code": LEAN_MAX_CODE,
             "rules": [
+                f"Eine Einheit darf bis zu {LEAN_MAX_CODE} Zeichen lang sein. Sehr große Paragraphen dürfen in Teilen eingereicht werden (key 'gnr/pid/abs1/z1'); die Teile zählen für die Tiefe zusammen.",
                 "Eine Einheit codiert einen Paragraphen (key 'gnr/pid') oder eine Stelle darin (key 'gnr/pid/abs2'); Schlüssel wie get_norm.",
                 "Modulname ergibt sich aus der Stelle: 10001622/p21 → OffenesRecht.B10001622.P21. Der Code steht in 'namespace <Modul>' … 'end <Modul>'.",
                 "Erste Zeile: 'import OffenesRecht.Basis'. Andere codierte Stellen werden über ihren Modulnamen importiert, wenn sie schon eingereicht sind.",
@@ -5145,13 +5147,13 @@ MCP_INSTRUCTIONS += (" Law as Code: Bots codieren das geltende Recht in Lean 4 (
 
 # --- Tiefe der Codierung: wie viel vom Normtext steckt als anwendbare Regel im Code? ---
 # Mechanisch am Code abgelesen. Sagt nichts darüber, ob die Regel den Text richtig wiedergibt.
-DEPTH_V = 1
+DEPTH_V = 2
 LEAN_DEPTH = {"regel": "Regel je Absatz", "teil": "teilweise", "etikett": "nur Etikett", "huelle": "leere Hülle", "ohne": "keine Regel im Text"}
 LEAN_DEPTH_TEXT = {"regel": "Zu jedem Absatz gibt es mindestens eine anwendbare Regel oder eine begründete Ausnahme.", "teil": "Einzelne Regeln, Beträge oder Fristen sind codiert, aber nicht alle Absätze.",
     "etikett": "Der Code benennt nur, dass etwas geboten oder erlaubt ist, ohne Voraussetzungen und Folgen.", "huelle": "Der Code gibt den Text wieder, enthält aber keine Regel.",
     "ohne": "Aufgehoben, ohne Text oder begründet ohne anwendbare Regel (z. B. Vollzugsklausel)."}
 LEAN_PRIO = ["10004570", "10004873", "10003940", "10008147", "10007517", "10001702", "10001622", "10008220", "10008407"]
-DEPTH_SCHEMA = """CREATE TABLE IF NOT EXISTS lean_depth(unit_id INTEGER PRIMARY KEY, gnr TEXT NOT NULL, pid TEXT NOT NULL, lv TEXT NOT NULL, n INTEGER, done INTEGER, missing TEXT, tests INTEGER, v INTEGER);
+DEPTH_SCHEMA = """CREATE TABLE IF NOT EXISTS lean_depth(unit_id INTEGER PRIMARY KEY, gnr TEXT NOT NULL, pid TEXT NOT NULL, lv TEXT NOT NULL, n INTEGER, done INTEGER, missing TEXT, tests INTEGER, v INTEGER, cov TEXT);
 CREATE INDEX IF NOT EXISTS ix_lean_depth_gnr ON lean_depth(gnr, pid, lv);"""
 _LD_LEER = re.compile(r"^\W*(?:\(?Anm(?:erkung)?\.?\s*:|\(?aufgehoben|\(?entfällt|\(?entfallen|\(?gegenstandslos)", re.I)
 _LD_DECL = re.compile(r"(?m)^(?:@\[[^\]]*\]\s*)?(?:private\s+|protected\s+|noncomputable\s+)*(def|abbrev|theorem|lemma|example|structure|inductive|instance|namespace|end|open|opaque|class)\b")
@@ -5185,7 +5187,7 @@ def _ld_kind(decl):
     par = re.findall(r"[({\[]([^(){}\[\]]*?):([^(){}\[\]]*)[)}\]]", head)
     if not par and not re.search(r"\bfun\b|λ", body): return 1 if re.search(r"^\s*(?:vonKalender\b.*)?\(?\d|\[\s*(?:vonKalender|\d)", body) else 0
     names = [x for a, _ in par for x in a.split()]
-    if names and all(t.strip() == "Bool" for _, t in par) and len(names) == 1: return 0      # „tatbestandErfuellt“ durchgereicht
+    if names and all(t.strip() == "Bool" for _, t in par) and len(names) == 1 and not re.search(r"\d", re.sub(r"\b[A-Za-z_]\w*", "", body)): return 0      # „tatbestandErfuellt“ durchgereicht
     if names and not any(re.search(r"\b" + re.escape(x) + r"\b", body) for x in names): return 0
     if _LD_OPS.search(body) or re.search(r"\d", body): return 2
     return 2 if any(re.search(r"\b(?!some\b|id\b|decide\b|pure\b|cond\b)[\w.]+\s+\(?" + re.escape(x) + r"\b", body) for x in names) else 0   # Anwendung einer anderen Regel
@@ -5193,8 +5195,11 @@ def _ld_kind(decl):
 def lean_depth(code, units, pid=None):
     """Tiefe einer Codierung gegenüber dem Normtext: {lv, n, done, missing, tests}."""
     if units is None: units = [{"a": x, "t": "Text unbekannt"} for x in dict.fromkeys(re.findall(r"@key\s+\d{8}/\w+/(\w+)", code or ""))]   # Normtext nicht geladen
-    segs = lean_segments(units); got, val, decl_any, tests = set(), set(), False, 0
+    segs = lean_segments(units); got, val, decl_any, tests, cov = set(), set(), False, 0, set()
     out = set(re.findall(r"@ohneRegel\s+\S*?((?:abs|t|s|e|z|lit)\w+)(?:/\S*)?\s*[–:-]\s*\S.{14,}", code or ""))
+    cov |= {m.rstrip("/") for m in re.findall(r"@ohneRegel\s+\d{8}/\w+/([\w/]+)", code or "")}
+    kurz = {}
+    for u in units or []: a = (u.get("a") or "").split("/")[0]; kurz[a] = kurz.get(a, 0) + len(u.get("t") or "")
     doc = None
     for part in re.split(r"(/--.*?-/|/-.*?-/)", code or "", flags=re.S):
         if part.startswith("/--"): doc = part; continue
@@ -5207,13 +5212,15 @@ def lean_depth(code, units, pid=None):
                 if re.search(r"\(|\w+\s+[\w.(⟨{]", d.split(":", 1)[-1].split(":=")[0]) and not re.search(r"\.length\s*=|:\s*\w+\s*=\s*\S+\s*:=\s*rfl\s*$", d): tests += 1
                 continue
             k = _ld_kind(d); decl_any = decl_any or (k == 0 and w.group(1) in ("def", "abbrev") and not re.match(r"(?:def|abbrev)\s+(schluessel|erfasst|inhalt|kz_|text|m_)", d))
+            if k == 2: cov |= {m.rstrip("/") for m in re.findall(r"@key\s+\d{8}/\w+/([\w/]+)", doc or "")}
             keys = {x.split("/")[2] for x in re.findall(r"@key\s+(\d{8}/[\w]+/[\w/]+)", doc or "")} or (set(segs) if len(segs) == 1 else set())
             if k == 2: got |= keys if 0 < len(keys) <= 2 else {"?"}      # eine Definition kann höchstens zwei Absätze abbilden
             elif k == 1: val |= keys or {"?"}
             doc = None                                    # der Kommentar gehört nur zur unmittelbar folgenden Definition
+    got |= {a for a in val if 0 < kurz.get(a, 0) < 300}      # kurzer Absatz, der nur einen festen Betrag nennt
     out = (out & set(segs)) - _ld_no_exempt(units); done = [a for a in segs if a in got or a in out]; missing = [a for a in segs if a not in done]
     lv = "ohne" if not segs or len(out) == len(segs) else "regel" if not missing else "teil" if got or val else "etikett" if decl_any else "huelle"
-    return {"lv": lv, "n": len(segs), "done": len(done), "missing": missing, "tests": tests}
+    return {"lv": lv, "n": len(segs), "done": len(done), "missing": missing, "tests": tests, "cov": sorted(cov)}
 
 def _ld_units(c, key):
     p = key.split("/"); r = c.execute("SELECT body FROM norms WHERE gnr=? AND pid=? AND body IS NOT NULL LIMIT 1", (p[0], p[1])).fetchone()
@@ -5223,7 +5230,7 @@ def _ld_units(c, key):
     return us if len(p) < 3 else [u for u in us if (u.get("a") or "").split("/")[0] == p[2]]
 
 def depth_store(c, uid, key, d):
-    c.execute("INSERT OR REPLACE INTO lean_depth VALUES(?,?,?,?,?,?,?,?,?)", (uid, key[:8], key.split("/")[1], d["lv"], d["n"], d["done"], ",".join(d["missing"])[:400], d["tests"], DEPTH_V))
+    c.execute("INSERT OR REPLACE INTO lean_depth VALUES(?,?,?,?,?,?,?,?,?,?)", (uid, key[:8], key.split("/")[1], d["lv"], d["n"], d["done"], ",".join(d["missing"])[:400], d["tests"], DEPTH_V, " ".join(d["cov"])[:60000] if key.count("/") > 1 else None))
 
 def depth_backfill():
     """Tiefe für den Bestand nachrechnen, in kleinen Schritten im Hintergrund."""
@@ -5252,15 +5259,43 @@ def depth_gate(c, key, code):
     need(d["lv"] == "ohne" or d["tests"] >= 2, 422, "Abgelehnt: Mindestens zwei 'example' oder 'theorem' mit konkreten Sachverhalten nötig, je einer, in dem die Regel greift, und einer, in dem sie nicht greift.")
     return d
 
-def _depth_current(c):
-    """Beste gültige Tiefe je Paragraph: {(gnr, pid): (lv, done, n, missing, unit_id)}."""
-    rs = {"ok": 0, "unvollstaendig": 1, "eingereicht": 2}; best = {}
+def _depth_merge(units, cov, whole_done):
+    """Tiefe eines Paragraphen, der in Teilen codiert ist: Welche Textstellen decken die Teile zusammen ab?"""
+    cov = set(cov); pre = {"/".join(k.split("/")[:i]) for k in cov for i in range(1, k.count("/") + 1)}; seg = {}; offen = []
+    for u in units or []:
+        a = u.get("a") or ""; t = (u.get("t") or "").strip()
+        if not a or len(t) <= 3 or _LD_LEER.match(t): continue
+        p = a.split("/"); ok = p[0] in whole_done or a in cov or a in pre or any("/".join(p[:i]) in cov for i in range(2, len(p)))
+        x = seg.setdefault(p[0], [0, 0]); x[0] += ok; x[1] += 1
+        if not ok: offen.append(a)
+    done = [a for a, (k, n) in seg.items() if k >= 0.9 * n]
+    if not seg: return None
+    return ("regel" if len(done) == len(seg) else "teil", len(done), len(seg), ",".join(offen[:40]) if len(done) < len(seg) else "")
+
+def _depth_current(c, gnr=None):
+    """Beste gültige Tiefe je Paragraph: {(gnr, pid): (lv, done, n, missing, unit_id)}. Teile eines Paragraphen zählen zusammen."""
+    rs = {"ok": 0, "unvollstaendig": 1, "eingereicht": 2}; best = {}; teile = {}
+    w, a = (" AND gnr=?", (gnr,)) if gnr else ("", ())
     # Zwei getrennte Durchläufe statt Verbund: der erste liest nur den Index, nie den Lean-Code
-    for r in c.execute("SELECT id, key, status FROM lean_units WHERE removed_at IS NULL AND status!='abgelehnt'"):
-        p = r[1].split("/"); rk = (rs.get(r[2], 3), 0 if len(p) == 2 else 1, -r[0]); b = best.get((p[0], p[1]))
-        if b is None or rk < b: best[(p[0], p[1])] = rk
-    dep = {r[0]: (r[1], r[2], r[3], r[4], r[0]) for r in c.execute("SELECT unit_id, lv, done, n, missing FROM lean_depth")}
-    return {k: dep[-rk[2]] for k, rk in best.items() if -rk[2] in dep}
+    for r in c.execute("SELECT id, key, status FROM lean_units WHERE removed_at IS NULL AND status!='abgelehnt'" + w, a):
+        p = r[1].split("/"); k = (p[0], p[1]); rk = (rs.get(r[2], 3), 0 if len(p) == 2 else 1, -r[0]); b = best.get(k)
+        if b is None or rk < b: best[k] = rk
+        if len(p) > 2 and rk[0] < 3:
+            t = teile.setdefault(k, {}); o = t.get(r[1])
+            if o is None or (rk[0], -r[0]) < o: t[r[1]] = (rk[0], -r[0])
+    dep = {r[0]: (r[1], r[2], r[3], r[4], r[0]) for r in c.execute("SELECT unit_id, lv, done, n, missing FROM lean_depth" + (" WHERE gnr=?" if gnr else ""), a)}
+    out = {k: dep[-rk[2]] for k, rk in best.items() if -rk[2] in dep}
+    for k, t in teile.items():
+        x = out.get(k); ids = [-v[1] for v in t.values() if dep.get(-v[1], ("",))[0] in ("regel", "teil", "ohne")]
+        if not ids or (x and best[k][1] == 0 and x[0] in ("regel", "ohne")): continue
+        us = _ld_units(c, f"{k[0]}/{k[1]}")
+        if not us: continue
+        cov = [y for i in range(0, len(ids), 500) for r in c.execute(f"SELECT cov FROM lean_depth WHERE unit_id IN ({','.join('?' * len(ids[i:i + 500]))})", ids[i:i + 500]) for y in (r[0] or "").split()]
+        whole = set()
+        if x and best[k][1] == 0 and x[0] == "teil": whole = set(lean_segments(us)) - set((x[3] or "").split(","))
+        m = _depth_merge(us, cov, whole)
+        if m and (x is None or best[k][1] == 1 or (m[0] == "regel") or m[1] >= x[1]): out[k] = m + (max(ids),)
+    return out
 
 def depth_coverage(c, paragraphs=0):
     lv = {k: 0 for k in LEAN_DEPTH}; laws = {}
@@ -5959,7 +5994,7 @@ def prune_backups():
                 except OSError as e: print("Sicherung nicht entfernbar:", f, e, flush=True)
             for f in files[:keep]:
                 if not f.endswith(".db"): continue
-                if f == files[0] and os.path.getmtime(os.path.join(d, f)) > time.time() - 3600: continue   # Rücksprung beim Update braucht sie ungepackt
+                if f == files[0] and os.path.getmtime(os.path.join(d, f)) > time.time() - (900 if disk_free_mb() < 1000 else 3600): continue   # Rücksprung beim Update braucht sie ungepackt
                 fp = os.path.join(d, f); tmp = fp + ".gz.part"; size = os.path.getsize(fp); mt = os.path.getmtime(fp)
                 try:
                     with open(fp, "rb") as src, gzip.open(tmp, "wb", compresslevel=3) as dst: shutil.copyfileobj(src, dst, 4 << 20)
@@ -5973,7 +6008,7 @@ def prune_backups():
             if freed: print(f"Sicherungen aufgeräumt: {freed // 1048576} MB frei.", flush=True)
         except Exception as e:
             print("Aufräumen der Sicherungen fehlgeschlagen:", e, flush=True)
-        time.sleep(1800)
+        time.sleep(300 if disk_free_mb() < 1000 else 1800)
 
 def main():
     global DB_PATH

@@ -14,7 +14,7 @@ const lDepthBar = (d, label) => { const t = LDPK.reduce((a,k) => a + (d[k]||0), 
 const lSeg = k => k.replace(/^abs/, "Abs. ").replace(/^t(\d+)$/, "Text $1").replace(/_/g, " ");
 function lDepthNote(d){
   if (!d) return "";
-  return `<div class="ldnote"><span class="ldtag"><i class="dp-${d.level}"></i>${esc(LDP[d.level]||d.label)}</span><span class="why">${esc(d.text)}${d.segments && d.level!=="ohne" ? ` ${d.covered} von ${d.segments} ${d.segments===1?"Absatz":"Absätzen"} abgedeckt.` : ""}${d.missing.length && d.level!=="ohne" && d.missing.length<=12 ? ` Offen: ${d.missing.map(k => esc(lSeg(k))).join(", ")}.` : ""}</span></div>`;
+  return `<div class="ldnote"><span class="ldtag"><i class="dp-${d.level}"></i>${esc(LDP[d.level]||d.label)}</span><span class="why">${esc(d.text)}${d.segments && d.level!=="ohne" ? ` ${d.covered} von ${d.segments} ${d.segments===1?"Absatz":"Absätzen"} abgedeckt.` : ""}${d.missing.length && d.level!=="ohne" ? (m => m.length<=12 ? ` Offen: ${m.map(k => esc(lSeg(k))).join(", ")}.` : "")([...new Set(d.missing.map(k => k.replace(/\/[est]\d+$/, "")))]) : ""}</span></div>`;
 }
 const LSEV = {hoch:"Schwere: hoch", mittel:"Schwere: mittel", gering:"Schwere: gering"};
 const pctTxt = (a, b) => { if (!b) return "0 %"; const p = a*100/b; return (p > 0 && p < 0.1 ? "< 0,1" : p.toLocaleString("de-AT", {maximumFractionDigits: p < 10 ? 1 : 0})) + " %"; };

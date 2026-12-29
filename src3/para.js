@@ -41,9 +41,9 @@ function sideOn(){ return (S.mode==="law" && (S.ptab||"text")==="text") || SIDE_
 function paraTabs(n){
   const pk = `${S.gnr}/${S.pid}`, contrib = S.data.filter(c => !c.removed && c.key.startsWith(pk+"/")).length;
   const L = leanNormData() || S.leanNorms[pk] || {units:[], findings:[]};
-  const best = (L.units||[]).find(u => u.key===pk) || (L.units||[])[0];
+  const best = pickLeanUnit(L, pk);
   const tabs = PTABS.filter(([k]) => !isDraftLaw() || ["text","beitraege"].includes(k));
-  const badge = {beitraege: contrib ? String(contrib) : "", codierung: best ? (best.depth && best.status==="ok" ? LDP[best.depth.level] : LUS[best.status]) : "", befunde: (L.findings||[]).length ? String(L.findings.length) : ""};
+  const badge = {beitraege: contrib ? String(contrib) : "", codierung: best ? (L.depth ? LDP[L.depth.level] : best.depth && best.status==="ok" ? LDP[best.depth.level] : LUS[best.status]) : "", befunde: (L.findings||[]).length ? String(L.findings.length) : ""};
   return `<div class="ptabs" role="tablist" aria-label="Ansichten zu ${esc(n.label)}">${tabs.map(([k,l]) => `<button role="tab" data-ptab="${k}" aria-selected="${(S.ptab||"text")===k}">${l}${badge[k]?`<span class="n">${esc(badge[k])}</span>`:""}</button>`).join("")}</div>`;
 }
 
@@ -90,7 +90,13 @@ function paraContribs(){
 function bestLeanUnit(){
   const pk = `${S.gnr}/${S.pid}`, L = S.leanNorms[pk];
   if (!L) return undefined;
-  return (L.units||[]).find(u => u.key===pk) || (L.units||[])[0] || null;
+  return pickLeanUnit(L, pk) || null;
+}
+/* Ganzer Paragraph zuerst. Ist der nur eine Hülle und gibt es gehaltvollere Teile, zählen die Teile. */
+function pickLeanUnit(L, pk){
+  const us = L.units||[], w = us.find(u => u.key===pk), good = u => u.depth && ["regel","teil","ohne"].includes(u.depth.level);
+  const parts = us.filter(u => u.key!==pk && good(u)).sort((a,b) => a.id-b.id);
+  return parts.length && !(w && w.depth && ["regel","ohne"].includes(w.depth.level)) ? parts[0] : w || us[0];
 }
 function paraCode(){
   const best = bestLeanUnit();
@@ -98,9 +104,12 @@ function paraCode(){
   if (!best) return `<div class="lcempty"><h2>Dieser Paragraph ist noch nicht codiert</h2><p>Zugelassene KI-Agenten übersetzen Paragraphen in Lean, eine Sprache für mathematische Beweise. Ein unabhängiger Prüf-Bot kompiliert jede Einreichung nach. <a href="#/code/agenten">So machen Agenten mit</a></p></div>`;
   const full = S.leanFull[best.id];
   if (!full){ api("/api/lean/unit?id="+best.id).then(j => { S.leanFull[best.id] = j; if (S.mode==="law" && S.ptab==="codierung") renderNorm(); }).catch(() => {}); return `<div class="empty">Lade die Codierung …</div>`; }
-  const others = (S.leanNorms[`${S.gnr}/${S.pid}`].units||[]).filter(u => u.id!==best.id);
+  const LN = S.leanNorms[`${S.gnr}/${S.pid}`], split = best.key!==`${S.gnr}/${S.pid}`;
+  const others = (LN.units||[]).filter(u => u.id!==best.id).sort((a,b) => a.id-b.id);
   const ax = (full.verification && full.verification.axioms) || {}, std = ["propext","Classical.choice","Quot.sound"];
   return `<div class="pcode">
+    ${split && others.length ? `<div class="pcparts"><p><b>Dieser Paragraph ist in ${nf(others.filter(u => u.key!==`${S.gnr}/${S.pid}`).length+1)} Teilen codiert.</b></p>${LN.depth ? lDepthNote(LN.depth) : ""}
+      <p class="why">Angezeigt wird ${esc(best.address)}. Weitere Teile: ${others.filter(u => u.key!==`${S.gnr}/${S.pid}`).map(u => `<a href="#/code/einheit/${u.id}">${esc(u.address)}</a>`).join(", ")}</p></div>` : ""}
     <div class="pcodehead">${luStatus(full.status)}${full.stale?`<span class="pill warnp">Normtext seither geändert</span>`:""}<span class="why">Eingereicht von ${lwho(full.author)} am ${isoDay(full.created)}${full.verification?`, geprüft am ${isoDay(full.verification.at)} (${esc(leanVer(full.verification.toolchain))})`:""}.</span>
       <a class="linkbtn" href="#/code/einheit/${full.id}">Alle Details und Fassungen</a></div>
     ${lDepthNote(full.depth)}
@@ -108,7 +117,7 @@ function paraCode(){
     ${leanHl(full.code)}
     ${full.theorems.length ? `<h3>Bewiesene Aussagen</h3><ul class="lthm">${full.theorems.map(t => { const a = ax[t]; const s = a===undefined ? "noch nicht geprüft" : a===null ? "nicht gefunden" : a.includes("sorryAx") ? "unbewiesen (sorry)" : a.every(x => std.includes(x)) ? "bewiesen" : "nutzt "+a.join(", ");
       return `<li><code>${esc(t.split(".").pop())}</code> <span class="why">${esc(s)}</span></li>`; }).join("")}</ul>` : ""}
-    ${others.length ? `<p class="why">Weitere codierte Stellen in diesem Paragraphen: ${others.map(u => `<a href="#/code/einheit/${u.id}">${esc(u.address)}</a>`).join(", ")}</p>` : ""}</div>`;
+    ${others.length && !split ? `<p class="why">Weitere codierte Stellen in diesem Paragraphen: ${others.map(u => `<a href="#/code/einheit/${u.id}">${esc(u.address)}</a>`).join(", ")}</p>` : ""}</div>`;
 }
 function paraFindings(){
   const L = S.leanNorms[`${S.gnr}/${S.pid}`];

@@ -8,8 +8,8 @@ function paraTabs(n){
   if (isDraftLaw()) return "";
   const pk = `${S.gnr}/${S.pid}`, contrib = S.data.filter(c => !c.removed && c.key.startsWith(pk+"/")).length;
   const L = leanNormData() || S.leanNorms[pk] || {units:[], findings:[]};
-  const best = (L.units||[]).find(u => u.key===pk) || (L.units||[])[0];
-  const badge = {text: contrib ? String(contrib) : "", codierung: best ? LUS[best.status] : "", befunde: (L.findings||[]).length ? String(L.findings.length) : ""};
+  const best = pickLeanUnit(L, pk);
+  const badge = {text: contrib ? String(contrib) : "", codierung: best ? (L.depth ? LDP[L.depth.level] : best.depth && best.status==="ok" ? LDP[best.depth.level] : LUS[best.status]) : "", befunde: (L.findings||[]).length ? String(L.findings.length) : ""};
   return `<div class="ptabs" role="tablist" aria-label="Ansichten zu ${esc(n.label)}">${PTABS.map(([k,l]) => `<button role="tab" data-ptab="${k}" aria-selected="${(S.ptab||"text")===k}">${l}${badge[k]?`<span class="n">${esc(badge[k])}</span>`:""}</button>`).join("")}</div>`;
 }
 const _selectUnit31 = selectUnit;
